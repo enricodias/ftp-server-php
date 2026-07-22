@@ -2,7 +2,7 @@
     "name": "enricodias/ftp-server",
     "type": "library",
     "license": "MIT",
-    "description": "A pure PHP FTP server for non-filesystem backends",
+    "description": "A pure PHP FTP server for non-filesystem backends with multi-node cluster support",
     "keywords": ["ftp", "server", "virtual"],
     "authors": [
         {
@@ -12,6 +12,9 @@
     ],
     "config": {
         "sort-packages": true
+    },
+    "scripts": {
+        "test": "phpunit"
     },
     "require": {
         "php": ">=7.3",

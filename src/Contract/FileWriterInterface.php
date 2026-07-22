@@ -2,6 +2,8 @@
 
 namespace enricodias\FtpServer\Contract;
 
+use enricodias\FtpServer\Exception\StorageOperationException;
+
 interface FileWriterInterface
 {
     /**
@@ -13,5 +15,8 @@ interface FileWriterInterface
      */
     public function openWriteStream(UserInterface $user, string $path, bool $append = false);
 
+    /**
+     * @throws StorageOperationException
+     */
     public function delete(UserInterface $user, string $path): void;
 }

@@ -14,7 +14,8 @@
         "sort-packages": true
     },
     "scripts": {
-        "test": "phpunit"
+        "test": "phpunit",
+        "serve": "php examples/serve.php"
     },
     "require": {
         "php": ">=7.3",

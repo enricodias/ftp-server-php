@@ -1,6 +1,6 @@
 <?php
 
-namespace userdias\FtpServer\Tests\Unit\Protocol;
+namespace enricodias\FtpServer\Tests\Unit\Protocol;
 
 use enricodias\FtpServer\Protocol\PathResolver;
 use PHPUnit\Framework\TestCase;

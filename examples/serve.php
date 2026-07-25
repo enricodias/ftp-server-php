@@ -3,8 +3,8 @@
 /**
  * Runs a demo FTP server backed by an in-memory virtual filesystem, so you
  * can connect a real FTP client and try out the commands that are
- * implemented so far (login, navigation, folder/file management). File
- * transfers (upload/download/listing) are not implemented yet.
+ * implemented so far: login, navigation, folder/file management, and
+ * passive-mode listing/upload/download.
  *
  * Usage: php examples/serve.php [port] [username] [password]
  * Defaults: port 2121, username "demo", password "demo".
@@ -21,6 +21,7 @@ use enricodias\FtpServer\Server;
 use enricodias\FtpServer\Tests\Support\InMemoryAuthenticator;
 use enricodias\FtpServer\Tests\Support\InMemoryDirectoryReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFilesystem;
+use enricodias\FtpServer\Tests\Support\InMemoryFileReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFileWriter;
 use Psr\Log\AbstractLogger;
 
@@ -31,6 +32,7 @@ $password = \array_key_exists(3, $argv) ? $argv[3] : 'demo';
 $filesystem = new InMemoryFilesystem();
 $authenticator = new InMemoryAuthenticator([$username => $password]);
 $directoryReader = new InMemoryDirectoryReader($filesystem);
+$fileReader = new InMemoryFileReader($filesystem);
 $fileWriter = new InMemoryFileWriter($filesystem);
 
 $logger = new class extends AbstractLogger {
@@ -43,7 +45,7 @@ $logger = new class extends AbstractLogger {
 };
 
 $config = new Config($port, new PortRange(50000, 50100));
-$server = new Server($config, $authenticator, $directoryReader, $fileWriter, $logger);
+$server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter, $logger);
 
 $server->listen();
 
@@ -55,6 +57,5 @@ $server->listen();
     $password,
     PHP_EOL
 ));
-\fwrite(STDOUT, 'Note: file transfers (upload/download/listing) are not implemented yet; login and folder commands work.' . PHP_EOL);
 
 $server->run();

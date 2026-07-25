@@ -6,21 +6,26 @@ use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Connection\ControlConnection;
 use enricodias\FtpServer\Contract\AuthenticatorInterface;
 use enricodias\FtpServer\Contract\DirectoryReaderInterface;
+use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Contract\FileWriterInterface;
 use enricodias\FtpServer\Protocol\CommandProcessor;
+use enricodias\FtpServer\Protocol\DataCommandHandlerInterface;
 use enricodias\FtpServer\Protocol\Handler\CdupCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\CwdCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\DeleCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\FeatCommandHandler;
+use enricodias\FtpServer\Protocol\Handler\ListCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\MkdCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\NoopCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\PassCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\PwdCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\QuitCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\RestCommandHandler;
+use enricodias\FtpServer\Protocol\Handler\RetrCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\RmdCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\RnfrCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\RntoCommandHandler;
+use enricodias\FtpServer\Protocol\Handler\StorCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\SystCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\TypeCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\UserCommandHandler;
@@ -43,6 +48,11 @@ final class Server
     private $commandProcessor;
 
     /**
+     * @var DataCommandHandlerInterface[]
+     */
+    private $dataCommandHandlers;
+
+    /**
      * @var LoggerInterface
      */
     private $logger;
@@ -56,6 +66,7 @@ final class Server
         Config $config,
         AuthenticatorInterface $authenticator,
         DirectoryReaderInterface $directoryReader,
+        FileReaderInterface $fileReader,
         FileWriterInterface $fileWriter,
         ?LoggerInterface $logger = null
     ) {
@@ -79,6 +90,11 @@ final class Server
             new FeatCommandHandler(),
             new RestCommandHandler(),
         ]);
+        $this->dataCommandHandlers = [
+            new ListCommandHandler($directoryReader),
+            new RetrCommandHandler($fileReader),
+            new StorCommandHandler($fileWriter),
+        ];
     }
 
     public function listen(): void
@@ -109,7 +125,15 @@ final class Server
         ]);
 
         $this->tcpServer->on('connection', function (ConnectionInterface $connection): void {
-            new ControlConnection($connection, $this->commandProcessor, $this->config->getControlIdleTimeout(), $this->logger);
+            new ControlConnection(
+                $connection,
+                $this->commandProcessor,
+                $this->dataCommandHandlers,
+                $this->config->getPassivePortRange(),
+                $this->config->getPassiveListenerTimeout(),
+                $this->config->getControlIdleTimeout(),
+                $this->logger
+            );
         });
     }
 

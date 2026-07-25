@@ -4,6 +4,8 @@ namespace enricodias\FtpServer\Tests\Support;
 
 use enricodias\FtpServer\Contract\FileWriterInterface;
 use enricodias\FtpServer\Contract\UserInterface;
+use React\Stream\WritableResourceStream;
+use React\Stream\WritableStreamInterface;
 
 final class InMemoryFileWriter implements FileWriterInterface
 {
@@ -17,20 +19,9 @@ final class InMemoryFileWriter implements FileWriterInterface
         $this->filesystem = $filesystem;
     }
 
-    /**
-     * Nothing calls this yet (STOR/APPE land in Step 7), so this does not
-     * actually capture written bytes back into the filesystem yet. It just
-     * registers the path as an existing empty file so other operations
-     * (exists, rename, delete) behave correctly in the meantime. Revisit
-     * once the transfer plumbing exists.
-     */
-    public function openWriteStream(UserInterface $user, string $path, bool $append = false)
+    public function openWriteStream(UserInterface $user, string $path, bool $append = false): WritableStreamInterface
     {
-        if (!$append || !$this->filesystem->exists($path)) {
-            $this->filesystem->createFile($path);
-        }
-
-        return \fopen('php://memory', 'r+');
+        return new WritableResourceStream($this->filesystem->openWriteResource($path, $append));
     }
 
     public function delete(UserInterface $user, string $path): void

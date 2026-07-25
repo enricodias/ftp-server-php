@@ -7,6 +7,7 @@ use enricodias\FtpServer\Config\PortRange;
 use enricodias\FtpServer\Contract\AuthenticatorInterface;
 use enricodias\FtpServer\Contract\AuthResultInterface;
 use enricodias\FtpServer\Contract\DirectoryReaderInterface;
+use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Contract\FileWriterInterface;
 use enricodias\FtpServer\Contract\UserInterface;
 use enricodias\FtpServer\Server;
@@ -43,11 +44,12 @@ final class ServerTest extends TestCase
         $authenticator->method('authenticate')->willReturn($authResult);
 
         $directoryReader = $this->createMock(DirectoryReaderInterface::class);
+        $fileReader = $this->createMock(FileReaderInterface::class);
         $fileWriter = $this->createMock(FileWriterInterface::class);
 
         $config = new Config(21100, new PortRange(50000, 50100));
 
-        $this->server = new Server($config, $authenticator, $directoryReader, $fileWriter);
+        $this->server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter);
         $this->server->listen();
 
         $received = '';
@@ -98,11 +100,12 @@ final class ServerTest extends TestCase
     {
         $authenticator = $this->createMock(AuthenticatorInterface::class);
         $directoryReader = $this->createMock(DirectoryReaderInterface::class);
+        $fileReader = $this->createMock(FileReaderInterface::class);
         $fileWriter = $this->createMock(FileWriterInterface::class);
 
         $config = new Config(21101, new PortRange(50000, 50100));
 
-        $this->server = new Server($config, $authenticator, $directoryReader, $fileWriter);
+        $this->server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter);
 
         $this->server->listen();
         $this->server->listen();

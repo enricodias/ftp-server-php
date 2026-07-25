@@ -73,6 +73,69 @@ final class FtpClientTest extends TestCase
         \ftp_close($connection);
     }
 
+    public function testARealFtpClientCanUploadListAndDownloadAFile(): void
+    {
+        $connection = \ftp_connect(self::HOST, self::PORT, 5);
+        $this->assertNotFalse($connection, 'Could not connect to the FTP server fixture.');
+
+        $this->assertTrue(\ftp_login($connection, self::USERNAME, self::PASSWORD));
+        $this->assertTrue(\ftp_pasv($connection, true));
+
+        $content = "line one\nline two\n";
+        $uploadStream = \fopen('php://temp', 'r+');
+        \fwrite($uploadStream, $content);
+        \rewind($uploadStream);
+
+        $this->assertTrue(\ftp_fput($connection, '/greeting.txt', $uploadStream, FTP_BINARY));
+        \fclose($uploadStream);
+
+        $listing = \ftp_rawlist($connection, '/');
+        $this->assertNotFalse($listing);
+        $this->assertContainsFileNamed('greeting.txt', $listing);
+
+        $downloadStream = \fopen('php://temp', 'r+');
+        $this->assertTrue(\ftp_fget($connection, $downloadStream, '/greeting.txt', FTP_BINARY));
+        \rewind($downloadStream);
+        $downloaded = \stream_get_contents($downloadStream);
+        \fclose($downloadStream);
+
+        $this->assertSame($content, $downloaded);
+
+        $this->assertTrue(\ftp_delete($connection, '/greeting.txt'));
+
+        $listingAfterDelete = \ftp_rawlist($connection, '/');
+        $this->assertNotFalse($listingAfterDelete);
+        $this->assertNotContainsFileNamed('greeting.txt', $listingAfterDelete);
+
+        \ftp_close($connection);
+    }
+
+    /**
+     * @param string[] $listing
+     */
+    private function assertContainsFileNamed(string $name, array $listing): void
+    {
+        foreach ($listing as $line) {
+            if (\strpos($line, $name) !== false) {
+                $this->addToAssertionCount(1);
+
+                return;
+            }
+        }
+
+        $this->fail(\sprintf('Expected "%s" to appear in the LIST output.', $name));
+    }
+
+    /**
+     * @param string[] $listing
+     */
+    private function assertNotContainsFileNamed(string $name, array $listing): void
+    {
+        foreach ($listing as $line) {
+            $this->assertStringNotContainsString($name, $line);
+        }
+    }
+
     private function startFixtureProcess(): void
     {
         $script = \dirname(__DIR__, 2) . '/examples/serve.php';

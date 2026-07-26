@@ -29,6 +29,7 @@ use enricodias\FtpServer\Protocol\Handler\StorCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\SystCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\TypeCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\UserCommandHandler;
+use enricodias\FtpServer\Node\NodeChannelServer;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use React\EventLoop\Loop;
@@ -62,6 +63,11 @@ final class Server
      */
     private $tcpServer;
 
+    /**
+     * @var NodeChannelServer|null
+     */
+    private $nodeChannelServer;
+
     public function __construct(
         Config $config,
         AuthenticatorInterface $authenticator,
@@ -72,6 +78,10 @@ final class Server
     ) {
         $this->config = $config;
         $this->logger = $logger ?? new NullLogger();
+
+        if ($config->isClusteringEnabled()) {
+            $this->nodeChannelServer = new NodeChannelServer($config, $fileReader, $fileWriter, $this->logger);
+        }
         $this->commandProcessor = new CommandProcessor([
             new UserCommandHandler(),
             new PassCommandHandler($authenticator),
@@ -135,6 +145,10 @@ final class Server
                 $this->logger
             );
         });
+
+        if ($this->nodeChannelServer !== null) {
+            $this->nodeChannelServer->listen();
+        }
     }
 
     public function run(): void
@@ -150,6 +164,10 @@ final class Server
             $this->tcpServer->close();
             $this->tcpServer = null;
             $this->logger->info('FTP server stopped.');
+        }
+
+        if ($this->nodeChannelServer !== null) {
+            $this->nodeChannelServer->stop();
         }
     }
 }

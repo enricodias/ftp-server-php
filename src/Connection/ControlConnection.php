@@ -184,7 +184,7 @@ final class ControlConnection
         }
 
         try {
-            $reply = $this->passiveChannelManager->open($this->advertisedHost());
+            $reply = $this->passiveChannelManager->open(AddressHelper::extractHost($this->connection->getLocalAddress()));
         } catch (\Throwable $exception) {
             $this->logger->error('Failed to open a passive data connection.', [
                 'remote_address' => $this->remoteAddress,
@@ -231,24 +231,6 @@ final class ControlConnection
         $this->sendReply(Reply::single(530, 'Please login with USER and PASS.'));
 
         return false;
-    }
-
-    private function advertisedHost(): string
-    {
-        $address = $this->connection->getLocalAddress();
-
-        if ($address === null) {
-            return '127.0.0.1';
-        }
-
-        $withoutScheme = \preg_replace('#^[a-z]+://#', '', $address);
-        $lastColon = \strrpos($withoutScheme, ':');
-
-        if ($lastColon === false) {
-            return $withoutScheme;
-        }
-
-        return \substr($withoutScheme, 0, $lastColon);
     }
 
     private function sendReply(Reply $reply): void

@@ -5,6 +5,7 @@ namespace enricodias\FtpServer\Protocol\Handler;
 use enricodias\FtpServer\Contract\FileWriterInterface;
 use enricodias\FtpServer\Exception\StorageOperationException;
 use enricodias\FtpServer\Protocol\Command;
+use enricodias\FtpServer\Protocol\FileStreamTransfer;
 use enricodias\FtpServer\Protocol\PathResolver;
 use enricodias\FtpServer\Protocol\Reply;
 use enricodias\FtpServer\Protocol\Session;
@@ -58,33 +59,20 @@ final class StorCommandHandler extends AbstractDataCommandHandler
 
         $path = PathResolver::resolve($session->getWorkingDirectory(), $command->getArgument());
 
-        try {
-            $writeStream = $this->fileWriter->openWriteStream($session->getUser(), $path, $isAppend);
-        } catch (StorageOperationException $exception) {
-            $connection->close();
-            $sendReply(Reply::single(550, $exception->getMessage()));
-
-            return;
-        }
-
-        $failed = false;
-
-        $connection->on('error', function () use (&$failed): void {
-            $failed = true;
-        });
-
-        $connection->on('close', function () use ($sendReply, &$failed, $writeStream): void {
-            $writeStream->end();
-
-            if ($failed) {
-                $sendReply(Reply::single(426, 'Connection closed; transfer aborted.'));
-
-                return;
+        FileStreamTransfer::store(
+            $this->fileWriter,
+            $session->getUser(),
+            $path,
+            $isAppend,
+            $connection,
+            function (bool $success) use ($sendReply): void {
+                $sendReply($success
+                    ? Reply::single(226, 'Transfer complete.')
+                    : Reply::single(426, 'Connection closed; transfer aborted.'));
+            },
+            function (StorageOperationException $exception) use ($sendReply): void {
+                $sendReply(Reply::single(550, $exception->getMessage()));
             }
-
-            $sendReply(Reply::single(226, 'Transfer complete.'));
-        });
-
-        $connection->pipe($writeStream);
+        );
     }
 }

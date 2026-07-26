@@ -205,6 +205,15 @@ final class InMemoryFilesystem
         return (int) \filesize($this->storagePathFor($path));
     }
 
+    public function readContent(string $path): string
+    {
+        if (!$this->exists($path) || $this->isDirectory($path)) {
+            throw new StorageOperationException('No such file.');
+        }
+
+        return (string) \file_get_contents($this->storagePathFor($path));
+    }
+
     private function assertParentExists(string $path): void
     {
         $parent = \rtrim(\dirname($path), '/');

@@ -4,8 +4,6 @@ A pure PHP FTP server for non-filesystem backends with multi-node cluster suppor
 
 This package implements the FTP protocol and passive-mode data transfer. It does not implement storage or authentication itself: the consumer provides those by implementing a small set of interfaces, so the same server can expose an FTP interface over anything (a database-backed virtual filesystem, cloud storage, etc), not just the local disk.
 
-> **Status:** this package is under active development. The control connection (login, navigation, folder/file management commands) is implemented; passive-mode data transfer (LIST, upload, download) is still in progress.
-
 ## Requirements
 
 - PHP 7.3 or later
@@ -92,15 +90,15 @@ Every method that touches a path receives the authenticated `UserInterface`, so 
 ```php
 use enricodias\FtpServer\Server;
 
-$server = new Server($config, $authenticator, $directoryReader, $fileWriter);
+$server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter);
 
-$server->run(); // blocks and serves connections until the process is stopped
+$server->run(); // serves connections until the process is stopped
 ```
 
 Passing a [PSR-3](https://www.php-fig.org/psr/psr-3/) logger as a fifth argument logs server lifecycle events (startup, bind failures, client connect/disconnect, timeouts, unexpected errors). Without it, nothing is logged:
 
 ```php
-$server = new Server($config, $authenticator, $directoryReader, $fileWriter, $logger);
+$server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter, $logger);
 ```
 
 If you only need to set up the listener without blocking the current thread (for example, to integrate with your own ReactPHP event loop), call `listen()` instead of `run()`:
@@ -118,7 +116,7 @@ composer install
 composer serve
 ```
 
-This starts a server on `127.0.0.1:2121` with username `demo` and password `demo` (all overridable: `php examples/serve.php [port] [username] [password]`). Login and folder commands (navigate, create, rename, delete) work; file transfers and directory listings aren't implemented yet.
+This starts a server on `127.0.0.1:2121` with username `demo` and password `demo` (all overridable: `php examples/serve.php [port] [username] [password]`).
 
 ## License
 

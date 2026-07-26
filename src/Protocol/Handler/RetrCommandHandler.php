@@ -5,6 +5,7 @@ namespace enricodias\FtpServer\Protocol\Handler;
 use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Exception\StorageOperationException;
 use enricodias\FtpServer\Protocol\Command;
+use enricodias\FtpServer\Protocol\FileStreamTransfer;
 use enricodias\FtpServer\Protocol\PathResolver;
 use enricodias\FtpServer\Protocol\Reply;
 use enricodias\FtpServer\Protocol\Session;
@@ -43,32 +44,20 @@ final class RetrCommandHandler extends AbstractDataCommandHandler
 
         $path = PathResolver::resolve($session->getWorkingDirectory(), $command->getArgument());
 
-        try {
-            $readStream = $this->fileReader->openReadStream($session->getUser(), $path, $restartOffset);
-        } catch (StorageOperationException $exception) {
-            $connection->close();
-            $sendReply(Reply::single(550, $exception->getMessage()));
-
-            return;
-        }
-
-        $failed = false;
-
-        $readStream->on('error', function () use (&$failed, $connection): void {
-            $failed = true;
-            $connection->close();
-        });
-
-        $connection->on('close', function () use ($sendReply, &$failed): void {
-            if ($failed) {
-                $sendReply(Reply::single(426, 'Connection closed; transfer aborted.'));
-
-                return;
+        FileStreamTransfer::retrieve(
+            $this->fileReader,
+            $session->getUser(),
+            $path,
+            $restartOffset,
+            $connection,
+            function (bool $success) use ($sendReply): void {
+                $sendReply($success
+                    ? Reply::single(226, 'Transfer complete.')
+                    : Reply::single(426, 'Connection closed; transfer aborted.'));
+            },
+            function (StorageOperationException $exception) use ($sendReply): void {
+                $sendReply(Reply::single(550, $exception->getMessage()));
             }
-
-            $sendReply(Reply::single(226, 'Transfer complete.'));
-        });
-
-        $readStream->pipe($connection);
+        );
     }
 }

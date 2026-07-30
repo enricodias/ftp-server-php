@@ -7,13 +7,20 @@ use React\Promise\PromiseInterface;
 use React\Socket\ConnectionInterface;
 
 /**
- * Wraps one node channel connection from the calling (control node) side:
- * exposes the initial NodeTransferResponse and, separately, a promise for
- * the later completion signal, since both arrive as two messages on the
- * same long-lived connection.
+ * Wraps one node channel connection from the calling side: sends the
+ * "proceed"/"forward" instruction once it is known (which may be well
+ * after the connection was opened, for a speculative guess), and exposes
+ * the "opened" response and the later "complete" signal as separate
+ * promises, since all three are messages on the same long-lived
+ * connection rather than a single request/response.
  */
 final class NodeChannelExchange
 {
+    /**
+     * @var ConnectionInterface
+     */
+    private $connection;
+
     /**
      * @var Deferred
      */
@@ -27,7 +34,7 @@ final class NodeChannelExchange
     /**
      * @var bool
      */
-    private $responseReceived = false;
+    private $responseSettled = false;
 
     /**
      * @var bool
@@ -36,6 +43,7 @@ final class NodeChannelExchange
 
     public function __construct(ConnectionInterface $connection)
     {
+        $this->connection = $connection;
         $this->responseDeferred = new Deferred();
         $this->completionDeferred = new Deferred();
 
@@ -50,13 +58,17 @@ final class NodeChannelExchange
         );
 
         $connection->on('close', function (): void {
-            if (!$this->responseReceived) {
-                $this->responseReceived = true;
-                $this->responseDeferred->reject(new \RuntimeException('Connection closed before a response was received.'));
+            if (!$this->responseSettled) {
+                $this->settleResponseWithError(new \RuntimeException('Connection closed before a response was received.'));
             }
 
             $this->settleCompletion(false);
         });
+    }
+
+    public function sendInstruction(NodeTransferInstruction $instruction): void
+    {
+        $this->connection->write(\json_encode($instruction->toArray()) . "\n");
     }
 
     public function awaitResponse(): PromiseInterface
@@ -71,41 +83,59 @@ final class NodeChannelExchange
 
     private function onMessage(array $message): void
     {
-        if (!$this->responseReceived) {
-            $this->responseReceived = true;
+        $type = \array_key_exists('type', $message) ? $message['type'] : null;
 
-            if (\array_key_exists('error', $message)) {
-                $this->responseDeferred->reject(new \RuntimeException((string) $message['error']));
-                $this->settleCompletion(false);
-
-                return;
-            }
-
+        if ($type === 'opened') {
             try {
                 $response = NodeTransferResponse::fromArray($message);
             } catch (\Throwable $exception) {
-                $this->responseDeferred->reject($exception);
-                $this->settleCompletion(false);
+                $this->settleResponseWithError($exception);
 
                 return;
             }
 
+            $this->responseSettled = true;
             $this->responseDeferred->resolve($response);
 
             return;
         }
 
-        $success = \array_key_exists('status', $message) && $message['status'] === 'complete';
-        $this->settleCompletion($success);
+        if ($type === 'error') {
+            $reason = \array_key_exists('error', $message) ? (string) $message['error'] : 'Unknown node channel error.';
+            $this->settleResponseWithError(new \RuntimeException($reason));
+            $this->settleCompletion(false);
+
+            return;
+        }
+
+        if ($type === 'complete') {
+            $success = \array_key_exists('success', $message) && $message['success'] === true;
+            $this->settleCompletion($success);
+
+            return;
+        }
+
+        // Unrecognized message type: ignore rather than fail the whole
+        // exchange, in case of future protocol additions.
     }
 
     private function onError(\Throwable $exception): void
     {
-        if (!$this->responseReceived) {
-            $this->responseDeferred->reject($exception);
+        if (!$this->responseSettled) {
+            $this->settleResponseWithError($exception);
         }
 
         $this->settleCompletion(false);
+    }
+
+    private function settleResponseWithError(\Throwable $exception): void
+    {
+        if ($this->responseSettled) {
+            return;
+        }
+
+        $this->responseSettled = true;
+        $this->responseDeferred->reject($exception);
     }
 
     private function settleCompletion(bool $success): void

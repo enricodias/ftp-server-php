@@ -45,7 +45,7 @@ $logger = new class extends AbstractLogger {
 };
 
 $config = new Config($port, new PortRange(50000, 50100));
-$server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter, $logger);
+$server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter, null, $logger);
 
 $server->listen();
 

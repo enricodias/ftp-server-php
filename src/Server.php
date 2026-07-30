@@ -4,10 +4,17 @@ namespace enricodias\FtpServer;
 
 use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Connection\ControlConnection;
+use enricodias\FtpServer\Connection\PassiveChannelManager;
+use enricodias\FtpServer\Connection\PassiveRouter;
 use enricodias\FtpServer\Contract\AuthenticatorInterface;
 use enricodias\FtpServer\Contract\DirectoryReaderInterface;
+use enricodias\FtpServer\Contract\FileLocatorInterface;
 use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Contract\FileWriterInterface;
+use enricodias\FtpServer\Exception\InvalidConfigException;
+use enricodias\FtpServer\Node\NodeChannelClient;
+use enricodias\FtpServer\Node\NodeChannelServer;
+use enricodias\FtpServer\Node\NodePreferenceCache;
 use enricodias\FtpServer\Protocol\CommandProcessor;
 use enricodias\FtpServer\Protocol\DataCommandHandlerInterface;
 use enricodias\FtpServer\Protocol\Handler\CdupCommandHandler;
@@ -29,7 +36,6 @@ use enricodias\FtpServer\Protocol\Handler\StorCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\SystCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\TypeCommandHandler;
 use enricodias\FtpServer\Protocol\Handler\UserCommandHandler;
-use enricodias\FtpServer\Node\NodeChannelServer;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use React\EventLoop\Loop;
@@ -54,6 +60,21 @@ final class Server
     private $dataCommandHandlers;
 
     /**
+     * @var FileLocatorInterface|null
+     */
+    private $fileLocator;
+
+    /**
+     * @var NodeChannelClient|null
+     */
+    private $nodeChannelClient;
+
+    /**
+     * @var NodePreferenceCache
+     */
+    private $nodePreferenceCache;
+
+    /**
      * @var LoggerInterface
      */
     private $logger;
@@ -74,17 +95,33 @@ final class Server
         DirectoryReaderInterface $directoryReader,
         FileReaderInterface $fileReader,
         FileWriterInterface $fileWriter,
+        ?FileLocatorInterface $fileLocator = null,
         ?LoggerInterface $logger = null
     ) {
+        if ($config->isClusteringEnabled() && $fileLocator === null) {
+            throw new InvalidConfigException('A FileLocatorInterface is required when clustering is enabled.');
+        }
+
         $this->config = $config;
+        $this->fileLocator = $fileLocator;
         $this->logger = $logger ?? new NullLogger();
+        $this->nodePreferenceCache = new NodePreferenceCache();
 
         if ($config->isClusteringEnabled()) {
-            $this->nodeChannelServer = new NodeChannelServer($config, $fileReader, $fileWriter, $this->logger);
+            $this->nodeChannelClient = new NodeChannelClient($config);
+            $this->nodeChannelServer = new NodeChannelServer(
+                $config,
+                $directoryReader,
+                $fileReader,
+                $fileWriter,
+                $this->nodeChannelClient,
+                $this->logger
+            );
         }
+
         $this->commandProcessor = new CommandProcessor([
             new UserCommandHandler(),
-            new PassCommandHandler($authenticator),
+            new PassCommandHandler($authenticator, $this->nodePreferenceCache),
             new QuitCommandHandler(),
             new NoopCommandHandler(),
             new PwdCommandHandler(),
@@ -135,6 +172,19 @@ final class Server
         ]);
 
         $this->tcpServer->on('connection', function (ConnectionInterface $connection): void {
+            $passiveRouter = null;
+
+            if ($this->config->isClusteringEnabled()) {
+                $passiveRouter = new PassiveRouter(
+                    $this->config,
+                    new PassiveChannelManager($this->config->getPassivePortRange(), $this->config->getPassiveListenerTimeout()),
+                    $this->nodeChannelClient,
+                    $this->nodePreferenceCache,
+                    $this->fileLocator,
+                    $this->logger
+                );
+            }
+
             new ControlConnection(
                 $connection,
                 $this->commandProcessor,
@@ -142,7 +192,8 @@ final class Server
                 $this->config->getPassivePortRange(),
                 $this->config->getPassiveListenerTimeout(),
                 $this->config->getControlIdleTimeout(),
-                $this->logger
+                $this->logger,
+                $passiveRouter
             );
         });
 

@@ -6,11 +6,13 @@ use enricodias\FtpServer\Config\PortRange;
 use enricodias\FtpServer\Protocol\Command;
 use enricodias\FtpServer\Protocol\CommandProcessor;
 use enricodias\FtpServer\Protocol\DataCommandHandlerInterface;
+use enricodias\FtpServer\Protocol\PathResolver;
 use enricodias\FtpServer\Protocol\Reply;
 use enricodias\FtpServer\Protocol\Session;
 use Psr\Log\LoggerInterface;
 use React\EventLoop\Loop;
 use React\EventLoop\TimerInterface;
+use React\Promise\PromiseInterface;
 use React\Socket\ConnectionInterface;
 
 final class ControlConnection
@@ -41,6 +43,11 @@ final class ControlConnection
      * @var PassiveChannelManager
      */
     private $passiveChannelManager;
+
+    /**
+     * @var PassiveRouter|null
+     */
+    private $passiveRouter;
 
     /**
      * @var LoggerInterface
@@ -82,11 +89,13 @@ final class ControlConnection
         PortRange $passivePortRange,
         int $passiveListenerTimeout,
         int $idleTimeout,
-        LoggerInterface $logger
+        LoggerInterface $logger,
+        ?PassiveRouter $passiveRouter = null
     ) {
         $this->connection = $connection;
         $this->commandProcessor = $commandProcessor;
         $this->passiveChannelManager = new PassiveChannelManager($passivePortRange, $passiveListenerTimeout);
+        $this->passiveRouter = $passiveRouter;
         $this->idleTimeout = $idleTimeout;
         $this->logger = $logger;
         $this->remoteAddress = $connection->getRemoteAddress() ?? 'unknown';
@@ -107,6 +116,11 @@ final class ControlConnection
         $connection->on('close', function (): void {
             $this->cancelIdleTimer();
             $this->passiveChannelManager->cancelPending();
+
+            if ($this->passiveRouter !== null) {
+                $this->passiveRouter->cancelPending();
+            }
+
             $this->logger->info('Client disconnected.', ['remote_address' => $this->remoteAddress]);
         });
 
@@ -183,8 +197,23 @@ final class ControlConnection
             return;
         }
 
+        $advertisedHost = AddressHelper::extractHost($this->connection->getLocalAddress());
+
+        if ($this->passiveRouter === null) {
+            $this->handleLocalPasv($advertisedHost);
+
+            return;
+        }
+
+        $this->passiveRouter->openPassive($this->session->getUser()->getIdentifier(), $advertisedHost)->then(function (Reply $reply): void {
+            $this->sendReply($reply);
+        });
+    }
+
+    private function handleLocalPasv(string $advertisedHost): void
+    {
         try {
-            $reply = $this->passiveChannelManager->open(AddressHelper::extractHost($this->connection->getLocalAddress()));
+            $reply = $this->passiveChannelManager->open($advertisedHost);
         } catch (\Throwable $exception) {
             $this->logger->error('Failed to open a passive data connection.', [
                 'remote_address' => $this->remoteAddress,
@@ -205,6 +234,48 @@ final class ControlConnection
             return;
         }
 
+        if ($this->passiveRouter === null) {
+            $this->handleLocalDataCommand($command);
+
+            return;
+        }
+
+        $operation = $command->getVerb();
+
+        if ($operation !== 'LIST' && !$command->hasArgument()) {
+            $this->sendReply(Reply::single(501, 'Missing file name.'));
+
+            return;
+        }
+
+        $restartOffset = $this->session->getRestartOffset();
+        $this->session->resetRestartOffset();
+
+        $path = PathResolver::resolve($this->session->getWorkingDirectory(), $command->getArgument());
+        $clientIp = AddressHelper::extractHost($this->connection->getRemoteAddress());
+        $user = $this->session->getUser();
+
+        $this->passiveRouter->resolveDataCommand(
+            $user,
+            $operation,
+            $path,
+            $restartOffset,
+            $clientIp,
+            $this->session->shouldValidateClientIp(),
+            function (PromiseInterface $localDataConnection) use ($command, $restartOffset): void {
+                $handler = $this->dataCommandHandlers[$command->getVerb()];
+                $handler->handle($command, $this->session, $restartOffset, $localDataConnection, function (Reply $reply): void {
+                    $this->sendReply($reply);
+                });
+            },
+            function (Reply $reply): void {
+                $this->sendReply($reply);
+            }
+        );
+    }
+
+    private function handleLocalDataCommand(Command $command): void
+    {
         $dataConnection = $this->passiveChannelManager->takePendingConnection();
 
         if ($dataConnection === null) {
@@ -242,6 +313,11 @@ final class ControlConnection
     {
         $this->cancelIdleTimer();
         $this->passiveChannelManager->cancelPending();
+
+        if ($this->passiveRouter !== null) {
+            $this->passiveRouter->cancelPending();
+        }
+
         $this->connection->end();
     }
 

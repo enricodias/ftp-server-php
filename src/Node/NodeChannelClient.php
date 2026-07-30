@@ -10,8 +10,16 @@ use React\Socket\Connector;
 use React\Socket\ConnectionInterface;
 
 /**
- * The control-node side of the node coordination channel: connects to a
- * target node's node channel port over TLS and issues a transfer request.
+ * Connects to a target node's node channel port over TLS and starts an
+ * exchange: sends the "open" message immediately, and lets the caller send
+ * the "proceed"/"forward" instruction whenever it actually knows it
+ * (immediately, for an already-known transfer, or later, for a
+ * speculative guess made before the requested path was known).
+ *
+ * Used by both the control node (to broker or relay a transfer) and, when
+ * a storage node has to forward a wrongly-guessed request onward, by that
+ * storage node acting as a relay-initiator. Any node can call any other
+ * node, including the one it received a request from.
  */
 final class NodeChannelClient
 {
@@ -26,13 +34,12 @@ final class NodeChannelClient
     }
 
     /**
-     * @return PromiseInterface Resolves with a NodeChannelExchange once the
-     *                          storage node has replied to the request (not
-     *                          once the whole transfer is done
-     * 
-     * @see NodeChannelExchange::awaitCompletion()
+     * @return PromiseInterface Resolves with a NodeChannelExchange once
+     *                          connected and the "open" message has been
+     *                          sent, not once a response has arrived; call
+     *                          awaitResponse() on the exchange for that.
      */
-    public function request(ClusterNode $node, NodeTransferRequest $request): PromiseInterface
+    public function open(ClusterNode $node): PromiseInterface
     {
         $deferred = new Deferred();
 
@@ -51,22 +58,13 @@ final class NodeChannelClient
         $uri = 'tls://' . $node->getIp() . ':' . $this->config->getNodeChannelPort();
 
         $connector->connect($uri)->then(
-            function (ConnectionInterface $connection) use ($deferred, $request): void {
-                $payload = $request->toArray();
-                $payload['secret'] = $this->config->getSharedSecret();
+            function (ConnectionInterface $connection) use ($deferred): void {
+                $connection->write(\json_encode([
+                    'type' => 'open',
+                    'secret' => $this->config->getSharedSecret(),
+                ]) . "\n");
 
-                $connection->write(\json_encode($payload) . "\n");
-
-                $exchange = new NodeChannelExchange($connection);
-
-                $exchange->awaitResponse()->then(
-                    function () use ($deferred, $exchange): void {
-                        $deferred->resolve($exchange);
-                    },
-                    function (\Throwable $exception) use ($deferred): void {
-                        $deferred->reject($exception);
-                    }
-                );
+                $deferred->resolve(new NodeChannelExchange($connection));
             },
             function (\Throwable $exception) use ($deferred): void {
                 $deferred->reject($exception);

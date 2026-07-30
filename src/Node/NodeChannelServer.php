@@ -4,6 +4,7 @@ namespace enricodias\FtpServer\Node;
 
 use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Connection\AddressHelper;
+use enricodias\FtpServer\Contract\DirectoryReaderInterface;
 use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Contract\FileWriterInterface;
 use Psr\Log\LoggerInterface;
@@ -25,6 +26,11 @@ final class NodeChannelServer
     private $config;
 
     /**
+     * @var DirectoryReaderInterface
+     */
+    private $directoryReader;
+
+    /**
      * @var FileReaderInterface
      */
     private $fileReader;
@@ -33,6 +39,11 @@ final class NodeChannelServer
      * @var FileWriterInterface
      */
     private $fileWriter;
+
+    /**
+     * @var NodeChannelClient
+     */
+    private $nodeChannelClient;
 
     /**
      * @var LoggerInterface
@@ -44,11 +55,19 @@ final class NodeChannelServer
      */
     private $tcpServer;
 
-    public function __construct(Config $config, FileReaderInterface $fileReader, FileWriterInterface $fileWriter, LoggerInterface $logger)
-    {
+    public function __construct(
+        Config $config,
+        DirectoryReaderInterface $directoryReader,
+        FileReaderInterface $fileReader,
+        FileWriterInterface $fileWriter,
+        NodeChannelClient $nodeChannelClient,
+        LoggerInterface $logger
+    ) {
         $this->config = $config;
+        $this->directoryReader = $directoryReader;
         $this->fileReader = $fileReader;
         $this->fileWriter = $fileWriter;
+        $this->nodeChannelClient = $nodeChannelClient;
         $this->logger = $logger;
     }
 
@@ -104,7 +123,15 @@ final class NodeChannelServer
             return;
         }
 
-        new NodeChannelConnection($connection, $this->config, $this->fileReader, $this->fileWriter, $this->logger);
+        new NodeChannelConnection(
+            $connection,
+            $this->config,
+            $this->directoryReader,
+            $this->fileReader,
+            $this->fileWriter,
+            $this->nodeChannelClient,
+            $this->logger
+        );
     }
 
     private function isAllowedHost(string $host): bool

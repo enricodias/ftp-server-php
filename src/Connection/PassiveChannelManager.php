@@ -42,7 +42,7 @@ final class PassiveChannelManager
         $tcpServer = PassivePortBinder::bind($this->portRange);
         $this->pending = new PassiveListener($tcpServer, $this->listenerTimeout);
 
-        return Reply::single(227, $this->formatReplyText($advertisedHost, $this->pending->getPort()));
+        return Reply::single(227, PasvReplyFormatter::format($advertisedHost, $this->pending->getPort()));
     }
 
     /**
@@ -69,22 +69,5 @@ final class PassiveChannelManager
             $this->pending->cancel();
             $this->pending = null;
         }
-    }
-
-    private function formatReplyText(string $host, int $port): string
-    {
-        $octets = \explode('.', $host);
-        $p1 = \intdiv($port, 256);
-        $p2 = $port % 256;
-
-        return \sprintf(
-            'Entering Passive Mode (%s,%s,%s,%s,%d,%d).',
-            $octets[0],
-            $octets[1],
-            $octets[2],
-            $octets[3],
-            $p1,
-            $p2
-        );
     }
 }

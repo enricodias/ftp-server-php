@@ -22,21 +22,27 @@ final class InMemoryAuthResult implements AuthResultInterface
      */
     private $validateClientIp;
 
-    private function __construct(bool $authenticated, ?UserInterface $user, bool $validateClientIp)
+    /**
+     * @var string|null
+     */
+    private $preferredNodeId;
+
+    private function __construct(bool $authenticated, ?UserInterface $user, bool $validateClientIp, ?string $preferredNodeId)
     {
         $this->authenticated = $authenticated;
         $this->user = $user;
         $this->validateClientIp = $validateClientIp;
+        $this->preferredNodeId = $preferredNodeId;
     }
 
-    public static function success(UserInterface $user, bool $validateClientIp = true): self
+    public static function success(UserInterface $user, bool $validateClientIp = true, ?string $preferredNodeId = null): self
     {
-        return new self(true, $user, $validateClientIp);
+        return new self(true, $user, $validateClientIp, $preferredNodeId);
     }
 
     public static function failure(): self
     {
-        return new self(false, null, true);
+        return new self(false, null, true, null);
     }
 
     public function isAuthenticated(): bool
@@ -56,5 +62,10 @@ final class InMemoryAuthResult implements AuthResultInterface
     public function shouldValidateClientIp(): bool
     {
         return $this->validateClientIp;
+    }
+
+    public function getPreferredNodeId(): ?string
+    {
+        return $this->preferredNodeId;
     }
 }

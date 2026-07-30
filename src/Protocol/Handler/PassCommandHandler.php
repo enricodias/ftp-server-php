@@ -3,6 +3,7 @@
 namespace enricodias\FtpServer\Protocol\Handler;
 
 use enricodias\FtpServer\Contract\AuthenticatorInterface;
+use enricodias\FtpServer\Node\NodePreferenceCache;
 use enricodias\FtpServer\Protocol\Command;
 use enricodias\FtpServer\Protocol\CommandHandlerInterface;
 use enricodias\FtpServer\Protocol\Reply;
@@ -15,9 +16,15 @@ final class PassCommandHandler implements CommandHandlerInterface
      */
     private $authenticator;
 
-    public function __construct(AuthenticatorInterface $authenticator)
+    /**
+     * @var NodePreferenceCache
+     */
+    private $nodePreferenceCache;
+
+    public function __construct(AuthenticatorInterface $authenticator, NodePreferenceCache $nodePreferenceCache)
     {
         $this->authenticator = $authenticator;
+        $this->nodePreferenceCache = $nodePreferenceCache;
     }
 
     public function getVerbs(): array
@@ -42,6 +49,7 @@ final class PassCommandHandler implements CommandHandlerInterface
         }
 
         $session->completeLogin($result->getUser(), $result->shouldValidateClientIp());
+        $this->nodePreferenceCache->seedIfUnknown($result->getUser()->getIdentifier(), $result->getPreferredNodeId());
 
         return Reply::single(230, 'User logged in.');
     }

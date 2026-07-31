@@ -6,6 +6,7 @@ use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Connection\AddressHelper;
 use enricodias\FtpServer\Connection\PassiveListener;
 use enricodias\FtpServer\Connection\PassivePortBinder;
+use enricodias\FtpServer\Connection\TlsGracefulShutdown;
 use enricodias\FtpServer\Contract\DirectoryReaderInterface;
 use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Contract\FileWriterInterface;
@@ -117,6 +118,8 @@ final class NodeChannelConnection
         $this->fileWriter = $fileWriter;
         $this->nodeChannelClient = $nodeChannelClient;
         $this->logger = $logger;
+
+        TlsGracefulShutdown::arm($connection);
 
         new JsonLineReader(
             $connection,

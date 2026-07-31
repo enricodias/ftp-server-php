@@ -83,6 +83,7 @@ final class PassiveListener
         $this->settled = true;
         $this->cancelTimer();
         $this->tcpServer->close();
+        TlsGracefulShutdown::arm($connection);
         $this->deferred->resolve($connection);
     }
 

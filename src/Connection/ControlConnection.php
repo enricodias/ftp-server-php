@@ -110,6 +110,8 @@ final class ControlConnection
         $this->remoteAddress = $connection->getRemoteAddress() ?? 'unknown';
         $this->session = new Session();
 
+        TlsGracefulShutdown::arm($connection);
+
         $this->dataCommandHandlers = [];
 
         foreach ($dataCommandHandlers as $handler) {

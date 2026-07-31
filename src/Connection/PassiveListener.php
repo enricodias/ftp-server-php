@@ -7,17 +7,18 @@ use React\EventLoop\TimerInterface;
 use React\Promise\Deferred;
 use React\Promise\PromiseInterface;
 use React\Socket\ConnectionInterface;
-use React\Socket\TcpServer;
+use React\Socket\ServerInterface;
 
 /**
- * Wraps a single passive-mode TcpServer: accepts at most one connection,
+ * Wraps a single passive-mode listener (a plain TcpServer, or a
+ * SecureServer when PROT P is active): accepts at most one connection,
  * then closes itself, whether that connection arrives, the listener is
  * cancelled by a new PASV command, or a timeout elapses first.
  */
 final class PassiveListener
 {
     /**
-     * @var TcpServer
+     * @var ServerInterface
      */
     private $tcpServer;
 
@@ -36,13 +37,17 @@ final class PassiveListener
      */
     private $settled = false;
 
-    public function __construct(TcpServer $tcpServer, int $timeoutSeconds)
+    public function __construct(ServerInterface $tcpServer, int $timeoutSeconds)
     {
         $this->tcpServer = $tcpServer;
         $this->deferred = new Deferred();
 
         $tcpServer->on('connection', function (ConnectionInterface $connection): void {
             $this->settle($connection);
+        });
+
+        $tcpServer->on('error', function (\Throwable $exception): void {
+            $this->fail($exception);
         });
 
         $this->timeoutTimer = Loop::get()->addTimer($timeoutSeconds, function (): void {

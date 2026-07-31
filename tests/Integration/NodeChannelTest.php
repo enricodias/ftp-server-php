@@ -82,6 +82,53 @@ final class NodeChannelTest extends TestCase
         $this->assertTrue($completed);
     }
 
+    public function testARemoteRetrRequestWithProtPUsesAnEncryptedDataConnection(): void
+    {
+        $config = $this->buildConfig(21310);
+        $filesystem = new InMemoryFilesystem();
+        $filesystem->createFile('/secure-report.txt', 'hello over an encrypted data connection');
+
+        $this->server = $this->startServer($config, $filesystem);
+
+        $client = new NodeChannelClient($config);
+        $downloaded = '';
+        $completed = null;
+
+        // A secure "open" request means the storage node wraps its
+        // client-facing listener in SecureServer, so the client here
+        // connects with the tls:// scheme, TLS-from-accept, rather than
+        // the STARTTLS-style upgrade the control channel uses.
+        $insecureTlsConnector = new Connector([
+            'tls' => [
+                'verify_peer' => false,
+                'verify_peer_name' => false,
+                'allow_self_signed' => true,
+            ],
+        ]);
+
+        $client->open($config->getNode('node-b'), true)->then(function (NodeChannelExchange $exchange) use (&$downloaded, &$completed, $insecureTlsConnector): void {
+            $exchange->awaitResponse()->then(function (NodeTransferResponse $response) use (&$downloaded, $insecureTlsConnector): void {
+                $insecureTlsConnector->connect('tls://' . $response->getHost() . ':' . $response->getPort())->then(function ($dataConnection) use (&$downloaded): void {
+                    $dataConnection->on('data', function (string $chunk) use (&$downloaded): void {
+                        $downloaded .= $chunk;
+                    });
+                });
+            });
+
+            $exchange->awaitCompletion()->then(function (bool $success) use (&$completed): void {
+                $completed = $success;
+                Loop::get()->stop();
+            });
+
+            $exchange->sendInstruction(new NodeTransferInstruction('RETR', '/secure-report.txt', 0, 'test', '127.0.0.1', false));
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertSame('hello over an encrypted data connection', $downloaded);
+        $this->assertTrue($completed);
+    }
+
     public function testARemoteStorRequestBrokersAWorkingUpload(): void
     {
         $config = $this->buildConfig(21302);

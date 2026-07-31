@@ -15,8 +15,10 @@ use enricodias\FtpServer\Exception\StorageOperationException;
 use enricodias\FtpServer\Protocol\DirectoryListingFormatter;
 use enricodias\FtpServer\Protocol\FileStreamTransfer;
 use Psr\Log\LoggerInterface;
+use React\EventLoop\Loop;
 use React\Socket\Connector;
 use React\Socket\ConnectionInterface;
+use React\Socket\SecureServer;
 
 /**
  * Handles a single inbound node channel connection on the receiving side.
@@ -171,13 +173,29 @@ final class NodeChannelConnection
         }
 
         $this->secretVerified = true;
-        $this->openPassiveListener();
+        $secure = \array_key_exists('secure', $message) && $message['secure'] === true;
+        $this->openPassiveListener($secure);
     }
 
-    private function openPassiveListener(): void
+    /**
+     * @param bool $secure Whether the FTP client will connect to this
+     *                      listener directly with PROT P active. The
+     *                      listener is then TLS-from-accept, the same as
+     *                      any other PROT P data connection; there is no
+     *                      relay-node distinction here, since this method
+     *                      only ever serves a directly client-facing
+     *                      listener (a forwarding node's own onward
+     *                      connection to another node is a separate,
+     *                      internal Connector call, not this listener).
+     */
+    private function openPassiveListener(bool $secure): void
     {
         try {
             $tcpServer = PassivePortBinder::bind($this->config->getPassivePortRange());
+
+            if ($secure) {
+                $tcpServer = new SecureServer($tcpServer, Loop::get(), $this->config->getTls()->toStreamContext());
+            }
         } catch (\Throwable $exception) {
             $this->logger->error('Failed to open a brokered passive data connection.', ['exception' => $exception]);
             $this->sendMessage(['type' => 'error', 'error' => "Can't open a passive data connection."]);

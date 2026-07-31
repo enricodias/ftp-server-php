@@ -34,12 +34,20 @@ final class NodeChannelClient
     }
 
     /**
+     * @param bool $secure Whether the target node's client-facing passive
+     *                      listener should be opened as TLS (PROT P). Only
+     *                      meaningful when the resulting listener will be
+     *                      connected to directly by the FTP client; a
+     *                      relaying node forwarding onward does not need
+     *                      to set this, since the client already connected
+     *                      to that relaying node's own (correctly secured)
+     *                      listener.
      * @return PromiseInterface Resolves with a NodeChannelExchange once
      *                          connected and the "open" message has been
      *                          sent, not once a response has arrived; call
      *                          awaitResponse() on the exchange for that.
      */
-    public function open(ClusterNode $node): PromiseInterface
+    public function open(ClusterNode $node, bool $secure = false): PromiseInterface
     {
         $deferred = new Deferred();
 
@@ -58,10 +66,11 @@ final class NodeChannelClient
         $uri = 'tls://' . $node->getIp() . ':' . $this->config->getNodeChannelPort();
 
         $connector->connect($uri)->then(
-            function (ConnectionInterface $connection) use ($deferred): void {
+            function (ConnectionInterface $connection) use ($deferred, $secure): void {
                 $connection->write(\json_encode([
                     'type' => 'open',
                     'secret' => $this->config->getSharedSecret(),
+                    'secure' => $secure,
                 ]) . "\n");
 
                 $deferred->resolve(new NodeChannelExchange($connection));

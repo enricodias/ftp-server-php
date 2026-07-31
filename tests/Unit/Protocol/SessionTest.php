@@ -17,6 +17,26 @@ final class SessionTest extends TestCase
         $this->assertSame(Session::TYPE_ASCII, $session->getTransferType());
         $this->assertNull($session->getRenameFrom());
         $this->assertSame(0, $session->getRestartOffset());
+        $this->assertFalse($session->isSecure());
+        $this->assertSame(Session::PROTECTION_CLEAR, $session->getDataProtectionLevel());
+    }
+
+    public function testSetDataProtectionLevelChangesTheProtectionLevel(): void
+    {
+        $session = new Session();
+
+        $session->setDataProtectionLevel(Session::PROTECTION_PRIVATE);
+
+        $this->assertSame(Session::PROTECTION_PRIVATE, $session->getDataProtectionLevel());
+    }
+
+    public function testMarkSecureMarksTheSessionAsSecure(): void
+    {
+        $session = new Session();
+
+        $session->markSecure();
+
+        $this->assertTrue($session->isSecure());
     }
 
     public function testGetUserThrowsWhenNotAuthenticated(): void

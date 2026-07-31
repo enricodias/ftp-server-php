@@ -9,6 +9,9 @@ final class Session
     public const TYPE_ASCII = 'A';
     public const TYPE_BINARY = 'I';
 
+    public const PROTECTION_CLEAR = 'C';
+    public const PROTECTION_PRIVATE = 'P';
+
     /**
      * @var string|null
      */
@@ -43,6 +46,36 @@ final class Session
      * @var int
      */
     private $restartOffset = 0;
+
+    /**
+     * @var bool
+     */
+    private $secure = false;
+
+    /**
+     * @var string
+     */
+    private $dataProtectionLevel = self::PROTECTION_CLEAR;
+
+    public function isSecure(): bool
+    {
+        return $this->secure;
+    }
+
+    public function markSecure(): void
+    {
+        $this->secure = true;
+    }
+
+    public function getDataProtectionLevel(): string
+    {
+        return $this->dataProtectionLevel;
+    }
+
+    public function setDataProtectionLevel(string $level): void
+    {
+        $this->dataProtectionLevel = $level;
+    }
 
     public function isAuthenticated(): bool
     {

@@ -21,4 +21,16 @@ final class FeatCommandHandlerTest extends TestCase
             (string) $reply
         );
     }
+
+    public function testItAdvertisesAuthTlsWhenFtpsIsEnabled(): void
+    {
+        $handler = new FeatCommandHandler(true);
+
+        $reply = $handler->handle(Command::parse('FEAT'), new Session());
+
+        $this->assertSame(
+            "211-Features:\r\n REST STREAM\r\n AUTH TLS\r\n PBSZ\r\n PROT\r\n211 End\r\n",
+            (string) $reply
+        );
+    }
 }

@@ -19,16 +19,22 @@ final class Reply
      */
     private $closeConnection;
 
-    private function __construct(int $code, array $lines, bool $closeConnection)
+    /**
+     * @var bool
+     */
+    private $startTls;
+
+    private function __construct(int $code, array $lines, bool $closeConnection, bool $startTls = false)
     {
         $this->code = $code;
         $this->lines = $lines;
         $this->closeConnection = $closeConnection;
+        $this->startTls = $startTls;
     }
 
-    public static function single(int $code, string $text, bool $closeConnection = false): self
+    public static function single(int $code, string $text, bool $closeConnection = false, bool $startTls = false): self
     {
-        return new self($code, [\sprintf('%d %s', $code, $text)], $closeConnection);
+        return new self($code, [\sprintf('%d %s', $code, $text)], $closeConnection, $startTls);
     }
 
     /**
@@ -63,6 +69,11 @@ final class Reply
     public function shouldCloseConnection(): bool
     {
         return $this->closeConnection;
+    }
+
+    public function shouldStartTls(): bool
+    {
+        return $this->startTls;
     }
 
     public function __toString(): string

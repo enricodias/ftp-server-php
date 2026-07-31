@@ -101,14 +101,14 @@ final class PassiveRouter
     /**
      * @return PromiseInterface Resolves with the 227/425 Reply to send.
      */
-    public function openPassive(string $userIdentifier, string $advertisedHost): PromiseInterface
+    public function openPassive(string $userIdentifier, string $advertisedHost, bool $secure = false): PromiseInterface
     {
         $this->reset();
 
         $preferredNodeId = $this->nodePreferenceCache->getPreferredNode($userIdentifier);
 
         if ($preferredNodeId === null) {
-            return $this->openLocal($advertisedHost);
+            return $this->openLocal($advertisedHost, $secure);
         }
 
         try {
@@ -116,13 +116,13 @@ final class PassiveRouter
         } catch (\Throwable $exception) {
             // Stale/unknown node id (e.g. cluster membership changed) - fall
             // back to a local guess rather than fail the whole command.
-            return $this->openLocal($advertisedHost);
+            return $this->openLocal($advertisedHost, $secure);
         }
 
         $this->mode = 'remote';
         $this->guessedNodeId = $preferredNodeId;
 
-        return $this->openRemote($targetNode);
+        return $this->openRemote($targetNode, $secure);
     }
 
     /**
@@ -221,12 +221,12 @@ final class PassiveRouter
         $this->nodePreferenceCache->remember($user->getIdentifier(), $location->isLocal() ? null : $location->getNodeId());
     }
 
-    private function openLocal(string $advertisedHost): PromiseInterface
+    private function openLocal(string $advertisedHost, bool $secure = false): PromiseInterface
     {
         $this->mode = 'local';
 
         try {
-            $reply = $this->passiveChannelManager->open($advertisedHost);
+            $reply = $this->passiveChannelManager->open($advertisedHost, $secure);
         } catch (\Throwable $exception) {
             $this->reset();
             $this->logger->error('Failed to open a local passive data connection.', ['exception' => $exception]);
@@ -237,9 +237,9 @@ final class PassiveRouter
         return resolve($reply);
     }
 
-    private function openRemote(ClusterNode $targetNode): PromiseInterface
+    private function openRemote(ClusterNode $targetNode, bool $secure): PromiseInterface
     {
-        return $this->nodeChannelClient->open($targetNode)->then(
+        return $this->nodeChannelClient->open($targetNode, $secure)->then(
             function (NodeChannelExchange $exchange): PromiseInterface {
                 $this->pendingExchange = $exchange;
 

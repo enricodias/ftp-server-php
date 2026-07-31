@@ -15,6 +15,15 @@ final class ReplyTest extends TestCase
         $this->assertSame(['230 User logged in.'], $reply->getLines());
         $this->assertSame("230 User logged in.\r\n", (string) $reply);
         $this->assertFalse($reply->shouldCloseConnection());
+        $this->assertFalse($reply->shouldStartTls());
+    }
+
+    public function testAReplyCanRequestTheConnectionToStartTls(): void
+    {
+        $reply = Reply::single(234, 'AUTH TLS successful.', false, true);
+
+        $this->assertTrue($reply->shouldStartTls());
+        $this->assertFalse($reply->shouldCloseConnection());
     }
 
     public function testAReplyCanRequestTheConnectionToClose(): void

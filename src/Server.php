@@ -6,6 +6,7 @@ use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Connection\ControlConnection;
 use enricodias\FtpServer\Connection\PassiveChannelManager;
 use enricodias\FtpServer\Connection\PassiveRouter;
+use enricodias\FtpServer\Connection\TlsUpgrader;
 use enricodias\FtpServer\Contract\AuthenticatorInterface;
 use enricodias\FtpServer\Contract\DirectoryReaderInterface;
 use enricodias\FtpServer\Contract\FileLocatorInterface;
@@ -17,25 +18,7 @@ use enricodias\FtpServer\Node\NodeChannelServer;
 use enricodias\FtpServer\Node\NodePreferenceCache;
 use enricodias\FtpServer\Protocol\CommandProcessor;
 use enricodias\FtpServer\Protocol\DataCommandHandlerInterface;
-use enricodias\FtpServer\Protocol\Handler\CdupCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\CwdCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\DeleCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\FeatCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\ListCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\MkdCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\NoopCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\PassCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\PwdCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\QuitCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\RestCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\RetrCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\RmdCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\RnfrCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\RntoCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\StorCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\SystCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\TypeCommandHandler;
-use enricodias\FtpServer\Protocol\Handler\UserCommandHandler;
+use enricodias\FtpServer\Protocol\Handler as Handler;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use React\EventLoop\Loop;
@@ -89,6 +72,11 @@ final class Server
      */
     private $nodeChannelServer;
 
+    /**
+     * @var TlsUpgrader|null
+     */
+    private $tlsUpgrader;
+
     public function __construct(
         Config $config,
         AuthenticatorInterface $authenticator,
@@ -107,6 +95,10 @@ final class Server
         $this->logger = $logger ?? new NullLogger();
         $this->nodePreferenceCache = new NodePreferenceCache();
 
+        if ($config->isFtpsEnabled()) {
+            $this->tlsUpgrader = new TlsUpgrader($config->getTls());
+        }
+
         if ($config->isClusteringEnabled()) {
             $this->nodeChannelClient = new NodeChannelClient($config);
             $this->nodeChannelServer = new NodeChannelServer(
@@ -120,27 +112,30 @@ final class Server
         }
 
         $this->commandProcessor = new CommandProcessor([
-            new UserCommandHandler(),
-            new PassCommandHandler($authenticator, $this->nodePreferenceCache),
-            new QuitCommandHandler(),
-            new NoopCommandHandler(),
-            new PwdCommandHandler(),
-            new CwdCommandHandler($directoryReader),
-            new CdupCommandHandler($directoryReader),
-            new MkdCommandHandler($directoryReader),
-            new RmdCommandHandler($directoryReader),
-            new DeleCommandHandler($fileWriter),
-            new RnfrCommandHandler($directoryReader),
-            new RntoCommandHandler($directoryReader),
-            new TypeCommandHandler(),
-            new SystCommandHandler(),
-            new FeatCommandHandler(),
-            new RestCommandHandler(),
+            new Handler\UserCommandHandler(),
+            new Handler\PassCommandHandler($authenticator, $this->nodePreferenceCache),
+            new Handler\QuitCommandHandler(),
+            new Handler\NoopCommandHandler(),
+            new Handler\PwdCommandHandler(),
+            new Handler\CwdCommandHandler($directoryReader),
+            new Handler\CdupCommandHandler($directoryReader),
+            new Handler\MkdCommandHandler($directoryReader),
+            new Handler\RmdCommandHandler($directoryReader),
+            new Handler\DeleCommandHandler($fileWriter),
+            new Handler\RnfrCommandHandler($directoryReader),
+            new Handler\RntoCommandHandler($directoryReader),
+            new Handler\TypeCommandHandler(),
+            new Handler\SystCommandHandler(),
+            new Handler\FeatCommandHandler($config->isFtpsEnabled()),
+            new Handler\RestCommandHandler(),
+            new Handler\AuthCommandHandler($config->isFtpsEnabled()),
+            new Handler\PbszCommandHandler($config->isFtpsEnabled()),
+            new Handler\ProtCommandHandler($config->isFtpsEnabled()),
         ]);
         $this->dataCommandHandlers = [
-            new ListCommandHandler($directoryReader),
-            new RetrCommandHandler($fileReader),
-            new StorCommandHandler($fileWriter),
+            new Handler\ListCommandHandler($directoryReader),
+            new Handler\RetrCommandHandler($fileReader),
+            new Handler\StorCommandHandler($fileWriter),
         ];
     }
 
@@ -177,7 +172,7 @@ final class Server
             if ($this->config->isClusteringEnabled()) {
                 $passiveRouter = new PassiveRouter(
                     $this->config,
-                    new PassiveChannelManager($this->config->getPassivePortRange(), $this->config->getPassiveListenerTimeout()),
+                    new PassiveChannelManager($this->config->getPassivePortRange(), $this->config->getPassiveListenerTimeout(), $this->config->getTls()),
                     $this->nodeChannelClient,
                     $this->nodePreferenceCache,
                     $this->fileLocator,
@@ -193,7 +188,9 @@ final class Server
                 $this->config->getPassiveListenerTimeout(),
                 $this->config->getControlIdleTimeout(),
                 $this->logger,
-                $passiveRouter
+                $passiveRouter,
+                $this->tlsUpgrader,
+                $this->config->getTls()
             );
         });
 

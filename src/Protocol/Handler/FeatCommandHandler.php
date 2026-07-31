@@ -9,6 +9,16 @@ use enricodias\FtpServer\Protocol\Session;
 
 final class FeatCommandHandler implements CommandHandlerInterface
 {
+    /**
+     * @var bool
+     */
+    private $ftpsEnabled;
+
+    public function __construct(bool $ftpsEnabled = false)
+    {
+        $this->ftpsEnabled = $ftpsEnabled;
+    }
+
     public function getVerbs(): array
     {
         return ['FEAT'];
@@ -16,6 +26,14 @@ final class FeatCommandHandler implements CommandHandlerInterface
 
     public function handle(Command $command, Session $session): Reply
     {
-        return Reply::multiline(211, 'Features:', ['REST STREAM'], 'End');
+        $features = ['REST STREAM'];
+
+        if ($this->ftpsEnabled) {
+            $features[] = 'AUTH TLS';
+            $features[] = 'PBSZ';
+            $features[] = 'PROT';
+        }
+
+        return Reply::multiline(211, 'Features:', $features, 'End');
     }
 }

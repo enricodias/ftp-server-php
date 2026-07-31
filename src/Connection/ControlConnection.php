@@ -3,6 +3,7 @@
 namespace enricodias\FtpServer\Connection;
 
 use enricodias\FtpServer\Config\PortRange;
+use enricodias\FtpServer\Config\TlsCertificate;
 use enricodias\FtpServer\Protocol\Command;
 use enricodias\FtpServer\Protocol\CommandProcessor;
 use enricodias\FtpServer\Protocol\DataCommandHandlerInterface;
@@ -55,6 +56,11 @@ final class ControlConnection
     private $logger;
 
     /**
+     * @var TlsUpgrader|null
+     */
+    private $tlsUpgrader;
+
+    /**
      * @var Session
      */
     private $session;
@@ -90,14 +96,17 @@ final class ControlConnection
         int $passiveListenerTimeout,
         int $idleTimeout,
         LoggerInterface $logger,
-        ?PassiveRouter $passiveRouter = null
+        ?PassiveRouter $passiveRouter = null,
+        ?TlsUpgrader $tlsUpgrader = null,
+        ?TlsCertificate $tls = null
     ) {
         $this->connection = $connection;
         $this->commandProcessor = $commandProcessor;
-        $this->passiveChannelManager = new PassiveChannelManager($passivePortRange, $passiveListenerTimeout);
+        $this->passiveChannelManager = new PassiveChannelManager($passivePortRange, $passiveListenerTimeout, $tls);
         $this->passiveRouter = $passiveRouter;
         $this->idleTimeout = $idleTimeout;
         $this->logger = $logger;
+        $this->tlsUpgrader = $tlsUpgrader;
         $this->remoteAddress = $connection->getRemoteAddress() ?? 'unknown';
         $this->session = new Session();
 
@@ -188,7 +197,35 @@ final class ControlConnection
 
         if ($reply->shouldCloseConnection()) {
             $this->close();
+
+            return;
         }
+
+        if ($reply->shouldStartTls()) {
+            $this->startTls();
+        }
+    }
+
+    private function startTls(): void
+    {
+        if ($this->tlsUpgrader === null) {
+            $this->logger->error('AUTH TLS accepted without a TLS upgrader configured, closing connection.', ['remote_address' => $this->remoteAddress]);
+            $this->close();
+
+            return;
+        }
+
+        $this->tlsUpgrader->upgrade($this->connection)->then(function (): void {
+            $this->session->markSecure();
+            $this->logger->info('Control connection upgraded to TLS.', ['remote_address' => $this->remoteAddress]);
+        }, function (\Throwable $exception): void {
+            $this->logger->error('TLS handshake failed on the control connection, closing it.', [
+                'remote_address' => $this->remoteAddress,
+                'exception' => $exception,
+            ]);
+
+            $this->close();
+        });
     }
 
     private function handlePasv(): void
@@ -198,22 +235,23 @@ final class ControlConnection
         }
 
         $advertisedHost = AddressHelper::extractHost($this->connection->getLocalAddress());
+        $secure = $this->session->getDataProtectionLevel() === Session::PROTECTION_PRIVATE;
 
         if ($this->passiveRouter === null) {
-            $this->handleLocalPasv($advertisedHost);
+            $this->handleLocalPasv($advertisedHost, $secure);
 
             return;
         }
 
-        $this->passiveRouter->openPassive($this->session->getUser()->getIdentifier(), $advertisedHost)->then(function (Reply $reply): void {
+        $this->passiveRouter->openPassive($this->session->getUser()->getIdentifier(), $advertisedHost, $secure)->then(function (Reply $reply): void {
             $this->sendReply($reply);
         });
     }
 
-    private function handleLocalPasv(string $advertisedHost): void
+    private function handleLocalPasv(string $advertisedHost, bool $secure): void
     {
         try {
-            $reply = $this->passiveChannelManager->open($advertisedHost);
+            $reply = $this->passiveChannelManager->open($advertisedHost, $secure);
         } catch (\Throwable $exception) {
             $this->logger->error('Failed to open a passive data connection.', [
                 'remote_address' => $this->remoteAddress,

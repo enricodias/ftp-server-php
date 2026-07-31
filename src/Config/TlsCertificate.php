@@ -39,4 +39,15 @@ final class TlsCertificate
     {
         return $this->privateKeyPath;
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function toStreamContext(): array
+    {
+        return [
+            'local_cert' => $this->certificatePath,
+            'local_pk' => $this->privateKeyPath,
+        ];
+    }
 }

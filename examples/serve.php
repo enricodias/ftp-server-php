@@ -17,6 +17,7 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Config\PortRange;
+use enricodias\FtpServer\Config\TlsCertificate;
 use enricodias\FtpServer\Server;
 use enricodias\FtpServer\Tests\Support\InMemoryAuthenticator;
 use enricodias\FtpServer\Tests\Support\InMemoryDirectoryReader;
@@ -44,7 +45,12 @@ $logger = new class extends AbstractLogger {
     }
 };
 
-$config = new Config($port, new PortRange(50000, 50100));
+$tlsCertificate = new TlsCertificate(
+    __DIR__ . '/../tests/Support/certs/node.crt',
+    __DIR__ . '/../tests/Support/certs/node.key'
+);
+
+$config = new Config($port, new PortRange(50000, 50100), $tlsCertificate);
 $server = new Server($config, $authenticator, $directoryReader, $fileReader, $fileWriter, null, $logger);
 
 $server->listen();

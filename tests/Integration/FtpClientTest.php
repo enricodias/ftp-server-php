@@ -169,10 +169,12 @@ final class FtpClientTest extends TestCase
         $deadline = \microtime(true) + self::READY_TIMEOUT_SECONDS;
 
         while (\microtime(true) < $deadline) {
-            $output = @\file_get_contents((string) $this->logFile);
+            if (\is_file((string) $this->logFile) && \is_readable((string) $this->logFile)) {
+                $output = \file_get_contents((string) $this->logFile);
 
-            if ($output !== false && \strpos($output, 'READY') !== false) {
-                return;
+                if (\strpos($output, 'READY') !== false) {
+                    return;
+                }
             }
 
             \usleep(20000);
@@ -198,7 +200,10 @@ final class FtpClientTest extends TestCase
         }
 
         if ($this->logFile !== null) {
-            @\unlink($this->logFile);
+            if (\is_file($this->logFile)) {
+                \unlink($this->logFile);
+            }
+
             $this->logFile = null;
         }
     }

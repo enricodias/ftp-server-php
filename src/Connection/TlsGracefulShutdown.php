@@ -50,6 +50,9 @@ final class TlsGracefulShutdown
                 return;
             }
 
+            // stream_socket_enable_crypto() warns on failure even for
+            // expected outcomes (e.g. the peer already went away), and
+            // there is nothing to pre-validate for a live handshake call.
             @\stream_socket_enable_crypto($connection->stream, false);
         });
     }

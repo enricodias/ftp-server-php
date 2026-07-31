@@ -42,11 +42,15 @@ final class InMemoryFilesystem
 
         if ($files !== false) {
             foreach ($files as $file) {
-                @\unlink($file);
+                if (\is_file($file)) {
+                    \unlink($file);
+                }
             }
         }
 
-        @\rmdir($this->storageDirectory);
+        if (\is_dir($this->storageDirectory)) {
+            \rmdir($this->storageDirectory);
+        }
     }
 
     public function exists(string $path): bool
@@ -137,7 +141,12 @@ final class InMemoryFilesystem
             throw new StorageOperationException('Path is a directory.');
         }
 
-        @\unlink($this->storagePathFor($path));
+        $storagePath = $this->storagePathFor($path);
+
+        if (\is_file($storagePath)) {
+            \unlink($storagePath);
+        }
+
         unset($this->entries[$path]);
     }
 

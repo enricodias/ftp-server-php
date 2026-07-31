@@ -164,7 +164,10 @@ final class ConfigTest extends TestCase
 
     private function validTls(): TlsCertificate
     {
-        return new TlsCertificate('/path/cert.pem', '/path/key.pem');
+        return new TlsCertificate(
+            __DIR__ . '/../../Support/certs/node.crt',
+            __DIR__ . '/../../Support/certs/node.key'
+        );
     }
 
     /**

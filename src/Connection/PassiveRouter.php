@@ -114,7 +114,7 @@ final class PassiveRouter
         try {
             $targetNode = $this->config->getNode($preferredNodeId);
         } catch (\Throwable $exception) {
-            // Stale/unknown node id (e.g. cluster membership changed) - fall
+            // Stale/unknown node id (e.g. cluster membership changed), fall
             // back to a local guess rather than fail the whole command.
             return $this->openLocal($userIdentifier, $advertisedHost, $secure);
         }

@@ -11,6 +11,7 @@ use enricodias\FtpServer\Contract\FileReaderInterface;
 use enricodias\FtpServer\Contract\FileWriterInterface;
 use enricodias\FtpServer\Contract\UserInterface;
 use enricodias\FtpServer\Server;
+use enricodias\FtpServer\Tests\Support\RunsEventLoop;
 use PHPUnit\Framework\TestCase;
 use React\EventLoop\Loop;
 use React\Socket\ConnectionInterface;
@@ -18,6 +19,8 @@ use React\Socket\Connector;
 
 final class ServerTest extends TestCase
 {
+    use RunsEventLoop;
+
     /**
      * @var Server|null
      */
@@ -84,11 +87,7 @@ final class ServerTest extends TestCase
             });
         });
 
-        Loop::get()->addTimer(2, function (): void {
-            Loop::get()->stop();
-        });
-
-        Loop::get()->run();
+        $this->runLoopWithTimeout();
 
         $this->assertStringStartsWith('220 ', $received);
         $this->assertStringContainsString('331 ', $received);

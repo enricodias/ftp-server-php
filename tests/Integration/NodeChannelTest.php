@@ -18,6 +18,7 @@ use enricodias\FtpServer\Tests\Support\InMemoryFilesystem;
 use enricodias\FtpServer\Tests\Support\InMemoryFileReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFileWriter;
 use enricodias\FtpServer\Tests\Support\InMemoryLogger;
+use enricodias\FtpServer\Tests\Support\RunsEventLoop;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use React\EventLoop\Loop;
@@ -25,6 +26,8 @@ use React\Socket\Connector;
 
 final class NodeChannelTest extends TestCase
 {
+    use RunsEventLoop;
+
     /**
      * @var NodeChannelServer|null
      */
@@ -232,7 +235,7 @@ final class NodeChannelTest extends TestCase
         $downloaded = '';
         $completed = false;
 
-        Loop::get()->addTimer(0.2, function () use ($incoming, &$downloaded, &$completed): void {
+        Loop::get()->addTimer(0.5, function () use ($incoming, &$downloaded, &$completed): void {
             $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
             $this->assertSame('opened', $opened['type']);
 
@@ -277,18 +280,27 @@ final class NodeChannelTest extends TestCase
 
         $rejected = false;
 
-        $client->open($config->getNode('node-b'))->then(function (NodeChannelExchange $exchange) use (&$rejected): void {
-            $exchange->awaitResponse()->then(
-                function () use (&$rejected): void {
-                    $rejected = false;
-                    Loop::get()->stop();
-                },
-                function () use (&$rejected): void {
-                    $rejected = true;
-                    Loop::get()->stop();
-                }
-            );
-        });
+        $client->open($config->getNode('node-b'))->then(
+            function (NodeChannelExchange $exchange) use (&$rejected): void {
+                $exchange->awaitResponse()->then(
+                    function () use (&$rejected): void {
+                        $rejected = false;
+                        Loop::get()->stop();
+                    },
+                    function () use (&$rejected): void {
+                        $rejected = true;
+                        Loop::get()->stop();
+                    }
+                );
+            },
+            function (\Throwable $exception): void {
+                // A rejection here means the TLS connect itself failed,
+                // which is a different failure than "the server rejected
+                // the bad secret", fail loudly with the real reason
+                // instead of silently hanging to the backstop timeout.
+                $this->fail('NodeChannelClient::open() itself failed: ' . $exception->getMessage());
+            }
+        );
 
         $this->runLoopWithTimeout();
 
@@ -321,18 +333,23 @@ final class NodeChannelTest extends TestCase
 
         $rejected = false;
 
-        $client->open($unlistedTarget)->then(function (NodeChannelExchange $exchange) use (&$rejected): void {
-            $exchange->awaitResponse()->then(
-                function () use (&$rejected): void {
-                    $rejected = false;
-                    Loop::get()->stop();
-                },
-                function () use (&$rejected): void {
-                    $rejected = true;
-                    Loop::get()->stop();
-                }
-            );
-        });
+        $client->open($unlistedTarget)->then(
+            function (NodeChannelExchange $exchange) use (&$rejected): void {
+                $exchange->awaitResponse()->then(
+                    function () use (&$rejected): void {
+                        $rejected = false;
+                        Loop::get()->stop();
+                    },
+                    function () use (&$rejected): void {
+                        $rejected = true;
+                        Loop::get()->stop();
+                    }
+                );
+            },
+            function (\Throwable $exception): void {
+                $this->fail('NodeChannelClient::open() itself failed: ' . $exception->getMessage());
+            }
+        );
 
         $this->runLoopWithTimeout();
 
@@ -354,15 +371,6 @@ final class NodeChannelTest extends TestCase
         return $server;
     }
 
-    private function runLoopWithTimeout(): void
-    {
-        Loop::get()->addTimer(5, function (): void {
-            Loop::get()->stop();
-        });
-
-        Loop::get()->run();
-    }
-
     private function buildConfig(int $nodeChannelPort, string $sharedSecret = 'shared-secret'): Config
     {
         return new Config(
@@ -375,7 +383,14 @@ final class NodeChannelTest extends TestCase
                 new ClusterNode('node-a', '127.0.0.1'),
                 new ClusterNode('node-b', '127.0.0.1'),
             ],
-            $sharedSecret
+            $sharedSecret,
+            300,
+            // Deliberately smaller than RunsEventLoop's backstop (see that
+            // trait's docblock): if a listener genuinely never gets a data
+            // connection, this must fire and clean itself up well inside
+            // this test's own run, not leak a pending timer into whatever
+            // test runs next on the shared event loop.
+            10
         );
     }
 

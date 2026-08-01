@@ -12,6 +12,7 @@ use enricodias\FtpServer\Contract\FileWriterInterface;
 use enricodias\FtpServer\Server;
 use enricodias\FtpServer\Tests\Support\InMemoryLogger;
 use enricodias\FtpServer\Tests\Support\InMemoryUser;
+use enricodias\FtpServer\Tests\Support\RunsEventLoop;
 use PHPUnit\Framework\TestCase;
 use React\EventLoop\Loop;
 use React\Socket\ConnectionInterface;
@@ -19,6 +20,8 @@ use React\Socket\Connector;
 
 final class LoggingTest extends TestCase
 {
+    use RunsEventLoop;
+
     /**
      * @var Server|null
      */
@@ -88,11 +91,7 @@ final class LoggingTest extends TestCase
             });
         });
 
-        Loop::get()->addTimer(2, function (): void {
-            Loop::get()->stop();
-        });
-
-        Loop::get()->run();
+        $this->runLoopWithTimeout();
 
         $commandLogs = $logger->recordsContaining('Command received.');
         $byVerb = [];

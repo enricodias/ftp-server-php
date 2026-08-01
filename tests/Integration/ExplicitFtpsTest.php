@@ -16,6 +16,7 @@ use enricodias\FtpServer\Tests\Support\InMemoryDirectoryReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFilesystem;
 use enricodias\FtpServer\Tests\Support\InMemoryFileReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFileWriter;
+use enricodias\FtpServer\Tests\Support\RunsEventLoop;
 use PHPUnit\Framework\TestCase;
 use React\EventLoop\Loop;
 use React\Socket\Connection;
@@ -24,6 +25,8 @@ use React\Socket\Connector;
 
 final class ExplicitFtpsTest extends TestCase
 {
+    use RunsEventLoop;
+
     /**
      * @var Server|null
      */
@@ -99,11 +102,7 @@ final class ExplicitFtpsTest extends TestCase
             });
         });
 
-        Loop::get()->addTimer(3, function (): void {
-            Loop::get()->stop();
-        });
-
-        Loop::get()->run();
+        $this->runLoopWithTimeout();
 
         $this->assertStringContainsString('234 ', $received);
         $this->assertStringContainsString('331 ', $received);
@@ -126,7 +125,10 @@ final class ExplicitFtpsTest extends TestCase
         $filesystem = new InMemoryFilesystem();
         $filesystem->createFile('/secure.txt', 'downloaded over an encrypted data connection');
 
-        $config = new Config(21202, new PortRange(50000, 50100), $this->tls());
+        // Passive listener timeout deliberately smaller than
+        // RunsEventLoop's backstop, see that trait's docblock for why a
+        // leaked timer here would be a problem for later tests.
+        $config = new Config(21202, new PortRange(50000, 50100), $this->tls(), null, null, [], null, 300, 10);
 
         $this->server = new Server(
             $config,
@@ -211,11 +213,7 @@ final class ExplicitFtpsTest extends TestCase
             });
         });
 
-        Loop::get()->addTimer(3, function (): void {
-            Loop::get()->stop();
-        });
-
-        Loop::get()->run();
+        $this->runLoopWithTimeout();
 
         $this->assertSame('downloaded over an encrypted data connection', $downloaded);
         $this->assertStringContainsString('226 ', $received);
@@ -261,11 +259,7 @@ final class ExplicitFtpsTest extends TestCase
             });
         });
 
-        Loop::get()->addTimer(2, function (): void {
-            Loop::get()->stop();
-        });
-
-        Loop::get()->run();
+        $this->runLoopWithTimeout();
 
         $this->assertStringContainsString('502 ', $received);
         $this->assertStringContainsString('221 ', $received);

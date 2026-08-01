@@ -108,7 +108,7 @@ final class PassiveRouter
         $preferredNodeId = $this->nodePreferenceCache->getPreferredNode($userIdentifier);
 
         if ($preferredNodeId === null) {
-            return $this->openLocal($advertisedHost, $secure);
+            return $this->openLocal($userIdentifier, $advertisedHost, $secure);
         }
 
         try {
@@ -116,7 +116,7 @@ final class PassiveRouter
         } catch (\Throwable $exception) {
             // Stale/unknown node id (e.g. cluster membership changed) - fall
             // back to a local guess rather than fail the whole command.
-            return $this->openLocal($advertisedHost, $secure);
+            return $this->openLocal($userIdentifier, $advertisedHost, $secure);
         }
 
         $this->mode = 'remote';
@@ -208,6 +208,14 @@ final class PassiveRouter
 
         $targetNodeId = $location->isLocal() ? $this->config->getLocalNode()->getId() : $location->getNodeId();
 
+        $this->logger->info('PASV guessed the wrong node; instructing it to forward the transfer.', [
+            'client' => $user->getIdentifier(),
+            'operation' => $operation,
+            'path' => $path,
+            'guessed_node' => $guessedNodeId,
+            'target_node' => $targetNodeId,
+        ]);
+
         $this->proceedOrForward($exchange, $operation, $path, $offset, $user->getIdentifier(), $clientIp, $validateClientIp, $targetNodeId, $sendReply);
     }
 
@@ -221,7 +229,7 @@ final class PassiveRouter
         $this->nodePreferenceCache->remember($user->getIdentifier(), $location->isLocal() ? null : $location->getNodeId());
     }
 
-    private function openLocal(string $advertisedHost, bool $secure = false): PromiseInterface
+    private function openLocal(string $userIdentifier, string $advertisedHost, bool $secure = false): PromiseInterface
     {
         $this->mode = 'local';
 
@@ -229,7 +237,7 @@ final class PassiveRouter
             $reply = $this->passiveChannelManager->open($advertisedHost, $secure);
         } catch (\Throwable $exception) {
             $this->reset();
-            $this->logger->error('Failed to open a local passive data connection.', ['exception' => $exception]);
+            $this->logger->error('Failed to open a local passive data connection.', ['client' => $userIdentifier, 'exception' => $exception]);
 
             return resolve(Reply::single(425, "Can't open a passive data connection."));
         }
@@ -295,6 +303,13 @@ final class PassiveRouter
         callable $sendReply
     ): void {
         $sendReply(Reply::single(150, $this->openingMessageFor($operation)));
+
+        $this->logger->info('PASV guessed local but the file is on another node; relaying through this node.', [
+            'client' => $userIdentifier,
+            'operation' => $operation,
+            'path' => $path,
+            'target_node' => $targetNodeId,
+        ]);
 
         $localConnection->then(
             function (ConnectionInterface $localSide) use ($targetNodeId, $operation, $path, $offset, $userIdentifier, $clientIp, $validateClientIp, $sendReply): void {

@@ -132,13 +132,44 @@ final class ControlConnection
                 $this->passiveRouter->cancelPending();
             }
 
-            $this->logger->info('Client disconnected.', ['remote_address' => $this->remoteAddress]);
+            $this->logger->info('Client disconnected.', $this->context());
         });
 
-        $this->logger->info('Client connected.', ['remote_address' => $this->remoteAddress]);
+        $this->logger->info('Client connected.', $this->context());
 
         $this->resetIdleTimer();
         $this->sendReply(Reply::single(220, 'Service ready.'));
+    }
+
+    private function clientIdentifier(): string
+    {
+        if (!$this->session->isAuthenticated()) {
+            return 'unauthenticated';
+        }
+
+        return $this->session->getUser()->getIdentifier();
+    }
+
+    /**
+     * @param array<string, mixed> $extra
+     * @return array<string, mixed>
+     */
+    private function context(array $extra = []): array
+    {
+        return ['remote_address' => $this->remoteAddress, 'client' => $this->clientIdentifier()] + $extra;
+    }
+
+    private function logCommand(Command $command): void
+    {
+        $context = ['verb' => $command->getVerb()];
+
+        // PASS's argument is a password; every other command's argument
+        // (a path, a username, a transfer type, etc) is safe to log.
+        if ($command->getVerb() !== 'PASS' && $command->hasArgument()) {
+            $context['argument'] = $command->getArgument();
+        }
+
+        $this->logger->info('Command received.', $this->context($context));
     }
 
     private function onData(string $chunk): void
@@ -154,7 +185,7 @@ final class ControlConnection
         }
 
         if (\strlen($this->buffer) > self::MAX_LINE_LENGTH) {
-            $this->logger->warning('Command line exceeded maximum length, closing connection.', ['remote_address' => $this->remoteAddress]);
+            $this->logger->warning('Command line exceeded maximum length, closing connection.', $this->context());
             $this->sendReply(Reply::single(500, 'Command line too long.'));
             $this->close();
         }
@@ -163,6 +194,8 @@ final class ControlConnection
     private function processLine(string $line): void
     {
         $command = Command::parse($line);
+
+        $this->logCommand($command);
 
         if ($command->getVerb() === 'PASV') {
             $this->handlePasv();
@@ -184,11 +217,10 @@ final class ControlConnection
         try {
             $reply = $this->commandProcessor->process($line, $this->session);
         } catch (\Throwable $exception) {
-            $this->logger->error('Unhandled exception while processing an FTP command.', [
-                'remote_address' => $this->remoteAddress,
+            $this->logger->error('Unhandled exception while processing an FTP command.', $this->context([
                 'verb' => $verb,
                 'exception' => $exception,
-            ]);
+            ]));
 
             $this->sendReply(Reply::single(451, 'Requested action aborted: local error in processing.'));
 
@@ -211,7 +243,7 @@ final class ControlConnection
     private function startTls(): void
     {
         if ($this->tlsUpgrader === null) {
-            $this->logger->error('AUTH TLS accepted without a TLS upgrader configured, closing connection.', ['remote_address' => $this->remoteAddress]);
+            $this->logger->error('AUTH TLS accepted without a TLS upgrader configured, closing connection.', $this->context());
             $this->close();
 
             return;
@@ -219,12 +251,11 @@ final class ControlConnection
 
         $this->tlsUpgrader->upgrade($this->connection)->then(function (): void {
             $this->session->markSecure();
-            $this->logger->info('Control connection upgraded to TLS.', ['remote_address' => $this->remoteAddress]);
+            $this->logger->info('Control connection upgraded to TLS.', $this->context());
         }, function (\Throwable $exception): void {
-            $this->logger->error('TLS handshake failed on the control connection, closing it.', [
-                'remote_address' => $this->remoteAddress,
+            $this->logger->error('TLS handshake failed on the control connection, closing it.', $this->context([
                 'exception' => $exception,
-            ]);
+            ]));
 
             $this->close();
         });
@@ -255,10 +286,9 @@ final class ControlConnection
         try {
             $reply = $this->passiveChannelManager->open($advertisedHost, $secure);
         } catch (\Throwable $exception) {
-            $this->logger->error('Failed to open a passive data connection.', [
-                'remote_address' => $this->remoteAddress,
+            $this->logger->error('Failed to open a passive data connection.', $this->context([
                 'exception' => $exception,
-            ]);
+            ]));
 
             $this->sendReply(Reply::single(425, "Can't open a passive data connection."));
 
@@ -366,7 +396,7 @@ final class ControlConnection
         $this->cancelIdleTimer();
 
         $this->idleTimer = Loop::get()->addTimer($this->idleTimeout, function (): void {
-            $this->logger->info('Client idle timeout reached, closing connection.', ['remote_address' => $this->remoteAddress]);
+            $this->logger->info('Client idle timeout reached, closing connection.', $this->context());
             $this->sendReply(Reply::single(421, 'Timeout: closing control connection.'));
             $this->close();
         });

@@ -254,6 +254,7 @@ final class NodeChannelConnection
 
             if ($actualIp !== $instruction->getClientIp()) {
                 $this->logger->warning('Rejected a brokered data connection: client IP mismatch.', [
+                    'client' => $instruction->getUserIdentifier(),
                     'expected' => $instruction->getClientIp(),
                     'actual' => $actualIp,
                 ]);
@@ -330,6 +331,13 @@ final class NodeChannelConnection
 
             return;
         }
+
+        $this->logger->info('Guessed wrong: forwarding a brokered data connection to the node that actually owns the file.', [
+            'client' => $instruction->getUserIdentifier(),
+            'operation' => $instruction->getOperation(),
+            'path' => $instruction->getPath(),
+            'target_node' => $instruction->getTargetNodeId(),
+        ]);
 
         $onwardInstruction = $instruction->withoutForwarding();
 

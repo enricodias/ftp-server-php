@@ -17,6 +17,7 @@ use enricodias\FtpServer\Tests\Support\InMemoryDirectoryReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFilesystem;
 use enricodias\FtpServer\Tests\Support\InMemoryFileReader;
 use enricodias\FtpServer\Tests\Support\InMemoryFileWriter;
+use enricodias\FtpServer\Tests\Support\InMemoryLogger;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use React\EventLoop\Loop;
@@ -214,6 +215,7 @@ final class NodeChannelTest extends TestCase
 
         $guesserFilesystem = new InMemoryFilesystem();
         $incoming = new FakeConnection();
+        $logger = new InMemoryLogger();
 
         new NodeChannelConnection(
             $incoming,
@@ -222,7 +224,7 @@ final class NodeChannelTest extends TestCase
             new InMemoryFileReader($guesserFilesystem),
             new InMemoryFileWriter($guesserFilesystem),
             new NodeChannelClient($config),
-            new NullLogger()
+            $logger
         );
 
         $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
@@ -252,6 +254,15 @@ final class NodeChannelTest extends TestCase
 
         $this->assertTrue($completed);
         $this->assertSame('hello from the real owner', $downloaded);
+
+        $forwardLogs = $logger->recordsContaining('forwarding');
+        $this->assertCount(1, $forwardLogs);
+        $this->assertSame([
+            'client' => 'test',
+            'operation' => 'RETR',
+            'path' => '/report.txt',
+            'target_node' => 'node-b',
+        ], $forwardLogs[0]['context']);
     }
 
     public function testAnInvalidSharedSecretIsRejected(): void

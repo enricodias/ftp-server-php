@@ -91,6 +91,14 @@ final class PassiveChannelManager
     public function cancelPending(): void
     {
         if ($this->pending !== null) {
+            // Nobody may ever call takePendingConnection() for this
+            // listener (e.g. the client disconnects, or sends a new PASV,
+            // without ever following up with a data command). Attaching a
+            // silent handler so discarding it here doesn't surface as an
+            // unhandled promise rejection.
+            $this->pending->promise()->then(null, function (): void {
+            });
+
             $this->pending->cancel();
             $this->pending = null;
         }

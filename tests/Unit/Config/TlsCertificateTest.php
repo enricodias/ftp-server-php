@@ -61,6 +61,20 @@ final class TlsCertificateTest extends TestCase
         }
     }
 
+    public function testItRejectsAFileThatIsNotAValidPrivateKey(): void
+    {
+        $notAKey = \tempnam(\sys_get_temp_dir(), 'ftp-server-php-test-');
+        \file_put_contents($notAKey, 'not a private key');
+
+        try {
+            $this->expectException(InvalidConfigException::class);
+
+            new TlsCertificate(self::CERT_PATH, $notAKey);
+        } finally {
+            \unlink($notAKey);
+        }
+    }
+
     public function testItRejectsAPrivateKeyThatDoesNotMatchTheCertificate(): void
     {
         $mismatchedKeyPath = \tempnam(\sys_get_temp_dir(), 'ftp-server-php-test-');

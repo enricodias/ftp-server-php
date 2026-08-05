@@ -54,6 +54,7 @@ final class ConfigTest extends TestCase
         $this->assertSame('node-a', $config->getLocalNode()->getId());
         $this->assertSame('node-b', $config->getNode('node-b')->getId());
         $this->assertCount(2, $config->getNodes());
+        $this->assertSame(10, $config->getNodeChannelTimeout());
     }
 
     public function testGetNodeThrowsForAnUnknownId(): void
@@ -160,6 +161,15 @@ final class ConfigTest extends TestCase
         $this->expectException(InvalidConfigException::class);
 
         new Config(21, new PortRange(50000, 50100), $this->validTls(), 'node-c', 2121, $this->validNodes(), 'shared-secret');
+    }
+
+    public function testItRejectsANodeListContainingSomethingOtherThanClusterNode(): void
+    {
+        $nodes = [new ClusterNode('node-a', '203.0.113.10'), 'not-a-cluster-node'];
+
+        $this->expectException(InvalidConfigException::class);
+
+        new Config(21, new PortRange(50000, 50100), $this->validTls(), 'node-a', 2121, $nodes, 'shared-secret');
     }
 
     private function validTls(): TlsCertificate

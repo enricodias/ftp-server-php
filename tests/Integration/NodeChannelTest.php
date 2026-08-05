@@ -6,6 +6,10 @@ use enricodias\FtpServer\Config\ClusterNode;
 use enricodias\FtpServer\Config\Config;
 use enricodias\FtpServer\Config\PortRange;
 use enricodias\FtpServer\Config\TlsCertificate;
+use enricodias\FtpServer\Contract\DirectoryReaderInterface;
+use enricodias\FtpServer\Contract\FileReaderInterface;
+use enricodias\FtpServer\Contract\FileWriterInterface;
+use enricodias\FtpServer\Exception\StorageOperationException;
 use enricodias\FtpServer\Node\NodeChannelClient;
 use enricodias\FtpServer\Node\NodeChannelConnection;
 use enricodias\FtpServer\Node\NodeChannelExchange;
@@ -23,6 +27,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use React\EventLoop\Loop;
 use React\Socket\Connector;
+use React\Socket\TcpServer;
 
 final class NodeChannelTest extends TestCase
 {
@@ -356,6 +361,411 @@ final class NodeChannelTest extends TestCase
         $this->assertTrue($rejected);
     }
 
+    public function testAMalformedMessageClosesTheConnection(): void
+    {
+        $config = $this->buildConfig(21307);
+        $filesystem = new InMemoryFilesystem();
+        $incoming = new FakeConnection();
+        $logger = new InMemoryLogger();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            $logger
+        );
+
+        $incoming->receiveFromClient("not valid json\n");
+
+        $this->assertTrue($incoming->closed);
+        $this->assertSame('', $incoming->written);
+        $this->assertCount(1, $logger->recordsContaining('malformed'));
+    }
+
+    public function testAMessageOtherThanOpenBeforeTheSecretIsVerifiedClosesTheConnection(): void
+    {
+        $config = $this->buildConfig(21308);
+        $filesystem = new InMemoryFilesystem();
+        $incoming = new FakeConnection();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'proceed']) . "\n");
+
+        $this->assertTrue($incoming->closed);
+        $this->assertSame('', $incoming->written);
+    }
+
+    public function testAPassiveListenerBindFailureEndsTheConnectionWithAnError(): void
+    {
+        $blockedPort = 51900;
+        $blocker = new TcpServer('0.0.0.0:' . $blockedPort);
+
+        $config = new Config(
+            22309,
+            new PortRange($blockedPort, $blockedPort),
+            $this->tls(),
+            'node-a',
+            21309,
+            [
+                new ClusterNode('node-a', '127.0.0.1'),
+                new ClusterNode('node-b', '127.0.0.1'),
+            ],
+            'shared-secret'
+        );
+
+        $filesystem = new InMemoryFilesystem();
+        $incoming = new FakeConnection();
+
+        try {
+            new NodeChannelConnection(
+                $incoming,
+                $config,
+                new InMemoryDirectoryReader($filesystem),
+                new InMemoryFileReader($filesystem),
+                new InMemoryFileWriter($filesystem),
+                new NodeChannelClient($config),
+                new NullLogger()
+            );
+
+            $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        } finally {
+            $blocker->close();
+        }
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"type":"error"', $incoming->written);
+    }
+
+    public function testAPassiveListenerTimeoutFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21311, 'shared-secret', 1);
+        $filesystem = new InMemoryFilesystem();
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        // No client ever connects to the resulting listener, so its own
+        // 1-second internal timeout (configured above) must fire and
+        // finish this connection with failure on its own.
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testAMalformedInstructionFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21312);
+        $filesystem = new InMemoryFilesystem();
+        $incoming = new FakeConnection();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        // "proceed" without any of the other required instruction fields.
+        $incoming->receiveFromClient(\json_encode(['type' => 'proceed']) . "\n");
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testARetrStorageErrorFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21313);
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        $fileReader = $this->createMock(FileReaderInterface::class);
+        $fileReader->method('openReadStream')->willThrowException(new StorageOperationException('Storage backend unavailable.'));
+
+        $filesystem = new InMemoryFilesystem();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            $fileReader,
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('RETR', '/report.txt', 0, 'test', '127.0.0.1', false))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testAStorStorageErrorFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21314);
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        $fileWriter = $this->createMock(FileWriterInterface::class);
+        $fileWriter->method('openWriteStream')->willThrowException(new StorageOperationException('Storage backend unavailable.'));
+
+        $filesystem = new InMemoryFilesystem();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            $fileWriter,
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('STOR', '/upload.txt', 0, 'test', '127.0.0.1', false))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testAListDirectoryReadErrorFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21315);
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        $directoryReader = $this->createMock(DirectoryReaderInterface::class);
+        $directoryReader->method('list')->willThrowException(new StorageOperationException('Storage backend unavailable.'));
+
+        $filesystem = new InMemoryFilesystem();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            $directoryReader,
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('LIST', '/', 0, 'test', '127.0.0.1', false))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testAClientIpMismatchIsRejected(): void
+    {
+        $config = $this->buildConfig(21319);
+        $incoming = new FakeConnection();
+        $logger = new InMemoryLogger();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        $filesystem = new InMemoryFilesystem();
+        $filesystem->createFile('/report.txt', 'contents');
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            $logger
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        // The data connection below actually comes from 127.0.0.1, but the
+        // instruction claims the client that requested it was somewhere
+        // else. The IP allowlisting a user's AuthResultInterface can opt into.
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('RETR', '/report.txt', 0, 'test', '203.0.113.99', true))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+        $this->assertCount(1, $logger->recordsContaining('client IP mismatch'));
+    }
+
+    public function testForwardingToAnUnknownNodeFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21316);
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        $filesystem = new InMemoryFilesystem();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('RETR', '/report.txt', 0, 'test', '127.0.0.1', false, 'node-unknown'))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testForwardingToAnUnreachableNodeFinishesWithFailure(): void
+    {
+        // buildConfig()'s node list includes "node-b", but this test never
+        // starts a server for it. The forward's own NodeChannelClient::open()
+        // call will fail to connect at all.
+        $config = $this->buildConfig(21317);
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        $filesystem = new InMemoryFilesystem();
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('RETR', '/report.txt', 0, 'test', '127.0.0.1', false, 'node-b'))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
+    public function testForwardingRejectedByTheTargetNodeFinishesWithFailure(): void
+    {
+        $config = $this->buildConfig(21318);
+        $filesystem = new InMemoryFilesystem();
+
+        // node-b is real and reachable, but configured with a different
+        // shared secret, so it will reject the forwarding node's onward
+        // "open" request. The same rejection mechanism proven by
+        // testAnInvalidSharedSecretIsRejected, here reached via forward()
+        // instead of a client's own NodeChannelClient::open() call.
+        $this->secondServer = $this->startServer($this->buildConfig(21318, 'a-different-secret'), $filesystem);
+
+        $incoming = new FakeConnection();
+
+        $incoming->on('close', function (): void {
+            Loop::get()->stop();
+        });
+
+        new NodeChannelConnection(
+            $incoming,
+            $config,
+            new InMemoryDirectoryReader($filesystem),
+            new InMemoryFileReader($filesystem),
+            new InMemoryFileWriter($filesystem),
+            new NodeChannelClient($config),
+            new NullLogger()
+        );
+
+        $incoming->receiveFromClient(\json_encode(['type' => 'open', 'secret' => 'shared-secret']) . "\n");
+        $opened = \json_decode(\rtrim($incoming->written, "\n"), true);
+
+        (new Connector())->connect('127.0.0.1:' . $opened['port'])->then(function () use ($incoming): void {
+            $incoming->receiveFromClient(\json_encode((new NodeTransferInstruction('RETR', '/report.txt', 0, 'test', '127.0.0.1', false, 'node-b'))->toArray()) . "\n");
+        });
+
+        $this->runLoopWithTimeout();
+
+        $this->assertTrue($incoming->closed);
+        $this->assertStringContainsString('"success":false', $incoming->written);
+    }
+
     private function startServer(Config $config, InMemoryFilesystem $filesystem): NodeChannelServer
     {
         $server = new NodeChannelServer(
@@ -371,7 +781,7 @@ final class NodeChannelTest extends TestCase
         return $server;
     }
 
-    private function buildConfig(int $nodeChannelPort, string $sharedSecret = 'shared-secret'): Config
+    private function buildConfig(int $nodeChannelPort, string $sharedSecret = 'shared-secret', int $passiveListenerTimeout = 10): Config
     {
         return new Config(
             $nodeChannelPort + 1000,
@@ -385,12 +795,12 @@ final class NodeChannelTest extends TestCase
             ],
             $sharedSecret,
             300,
-            // Deliberately smaller than RunsEventLoop's backstop (see that
-            // trait's docblock): if a listener genuinely never gets a data
-            // connection, this must fire and clean itself up well inside
-            // this test's own run, not leak a pending timer into whatever
+            // Deliberately smaller than RunsEventLoop's backstop:
+            // if a listener genuinely never gets a data connection,
+            // this must fire and clean itself up well inside this
+            // test's own run, not leak a pending timer into whatever
             // test runs next on the shared event loop.
-            10
+            $passiveListenerTimeout
         );
     }
 

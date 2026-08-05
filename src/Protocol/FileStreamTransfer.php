@@ -10,9 +10,7 @@ use React\Socket\ConnectionInterface;
 
 /**
  * The actual byte-streaming logic behind RETR/STOR/APPE, shared between the
- * local data command handlers (Step 7) and the node coordination channel
- * (Step 8, where a storage node performs the same transfer on behalf of a
- * client connected directly to it rather than to the control node).
+ * local data command handlers.
  */
 final class FileStreamTransfer
 {

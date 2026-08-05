@@ -100,6 +100,12 @@ final class LoggingTest extends TestCase
             $byVerb[$record['context']['verb']] = $record;
         }
 
+        // A clearer failure than "Undefined array key" if the login
+        // sequence above didn't fully complete for some reason.
+        $this->assertArrayHasKey('USER', $byVerb, 'USER was never logged, the connection likely never completed.');
+        $this->assertArrayHasKey('PASS', $byVerb, 'PASS was never logged.');
+        $this->assertArrayHasKey('PWD', $byVerb, 'PWD was never logged, login likely did not complete.');
+
         $this->assertSame('unauthenticated', $byVerb['USER']['context']['client']);
         $this->assertSame('logging-test-user', $byVerb['USER']['context']['argument']);
 
